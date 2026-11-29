@@ -3,6 +3,13 @@ import { supabase } from '@/lib/supabase';
 import type { Database } from '@/types/database';
 import { isCardDueForStudy } from '@/lib/fsrs';
 import { ensureQuickGuideDeck } from '@/lib/onboarding/seedGuideDeck';
+import { getClientDeviceId } from '@/lib/deviceId';
+import {
+  activateDeckShareAction,
+  revokeDeckShareAction,
+  type ActivateDeckShareResult,
+  type RevokeDeckShareResult,
+} from '@/app/actions/sharedDeck';
 import { useTutorialStore } from './useTutorialStore';
 
 export type DeckRow = Database['public']['Tables']['decks']['Row'];
@@ -41,6 +48,8 @@ interface DeckState {
   updateDeck: (id: string, updates: Partial<DeckRow>) => Promise<boolean>;
   moveDeck: (deckId: string, newParentId: string | null) => Promise<boolean>;
   shareDeck: (deckId: string) => Promise<string | null>;
+  activateShareDeck: (deckId: string) => Promise<ActivateDeckShareResult>;
+  revokeShareDeck: (deckId: string) => Promise<RevokeDeckShareResult>;
   reset: () => void;
 }
 
@@ -414,39 +423,63 @@ export const useDeckStore = create<DeckState>((set, get) => ({
     }
   },
 
-  shareDeck: async (deckId: string) => {
+  activateShareDeck: async (deckId: string) => {
     try {
-      const state = get();
-      const existing = state.decks.find((d) => d.id === deckId) || (state.currentDeck?.id === deckId ? state.currentDeck : null);
-      let shareId = existing?.share_id || null;
+      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
+        supabase.auth.getSession(),
+        getClientDeviceId(),
+      ]);
+      const token = sessionData?.session?.access_token;
+      const result = await activateDeckShareAction(deckId, token, clientDeviceId);
 
-      if (!shareId) {
-        shareId = typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
-          : Math.random().toString(36).substring(2, 14);
+      if (result.success && result.shareId) {
+        set((state) => ({
+          decks: state.decks.map((d) =>
+            d.id === deckId ? { ...d, is_public: true, share_id: result.shareId! } : d
+          ),
+          currentDeck:
+            state.currentDeck?.id === deckId
+              ? { ...state.currentDeck, is_public: true, share_id: result.shareId! }
+              : state.currentDeck,
+        }));
       }
 
-      const { error } = await supabase
-        .from('decks')
-        .update({ is_public: true, share_id: shareId })
-        .eq('id', deckId);
-
-      if (error) {
-        console.error('[useDeckStore.shareDeck] Error de Supabase:', error);
-        throw error;
-      }
-
-      set((state) => ({
-        decks: state.decks.map((d) => (d.id === deckId ? { ...d, is_public: true, share_id: shareId } : d)),
-        currentDeck: state.currentDeck?.id === deckId ? { ...state.currentDeck, is_public: true, share_id: shareId } : state.currentDeck,
-      }));
-
-      return shareId;
+      return result;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al compartir el mazo';
-      console.error('Error sharing deck:', err);
+      console.error('Error activating deck share:', err);
       set({ error: message });
-      return null;
+      return { success: false, error: 'UNEXPECTED_ERROR', message };
     }
+  },
+
+  revokeShareDeck: async (deckId: string) => {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      const result = await revokeDeckShareAction(deckId, token);
+
+      if (result.success) {
+        set((state) => ({
+          decks: state.decks.map((d) => (d.id === deckId ? { ...d, is_public: false } : d)),
+          currentDeck:
+            state.currentDeck?.id === deckId
+              ? { ...state.currentDeck, is_public: false }
+              : state.currentDeck,
+        }));
+      }
+
+      return result;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Error al desactivar el enlace público';
+      console.error('Error revoking deck share:', err);
+      set({ error: message });
+      return { success: false, error: 'UNEXPECTED_ERROR', message };
+    }
+  },
+
+  shareDeck: async (deckId: string) => {
+    const res = await get().activateShareDeck(deckId);
+    return res.success && res.shareId ? res.shareId : null;
   },
 }));

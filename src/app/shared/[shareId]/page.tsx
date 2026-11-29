@@ -5,84 +5,93 @@ import { use, useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { useAuthStore } from '@/stores';
+import { getClientDeviceId } from '@/lib/deviceId';
+import { useAuthStore, useLanguageStore } from '@/stores';
 import { importSharedDeck } from '@/app/actions/importSharedDeck';
+import {
+  getSharedDeckPreviewAction,
+  getShareImportQuotaAction,
+  type SharedDeckPreviewData,
+  type ShareImportQuotaStatus,
+} from '@/app/actions/sharedDeck';
+import { ShareImportGateCard } from '@/components/decks/ShareImportGateCard';
 import { FormattedCardView } from '@/components/cards/FormattedCardView';
-import type { CardFormat } from '@/types/database';
 import { AlertCircle } from 'lucide-react';
 
 interface SharedDeckPageProps {
   params: Promise<{ shareId: string }>;
 }
 
-interface SharedDeckData {
-  id: string;
-  title: string;
-  description: string | null;
-  color: string | null;
-  is_public: boolean;
-  share_id: string;
-  created_at: string;
-  cards: {
-    id: string;
-    front: string;
-    back: string;
-    card_format: CardFormat;
-    card_type?: string;
-  }[];
-}
-
 export default function SharedDeckPage({ params }: SharedDeckPageProps) {
   const { shareId } = use(params);
   const router = useRouter();
   const { user, initialize: initAuth } = useAuthStore();
+  const { t } = useLanguageStore();
 
-  const [deck, setDeck] = useState<SharedDeckData | null>(null);
+  const [deck, setDeck] = useState<SharedDeckPreviewData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [quota, setQuota] = useState<ShareImportQuotaStatus | null>(null);
+  const [showImportGate, setShowImportGate] = useState(false);
   const autoImportTriggeredRef = useRef(false);
 
   useEffect(() => {
     initAuth();
   }, [initAuth]);
 
+  const loadQuota = useCallback(async () => {
+    if (!user?.id) {
+      setQuota(null);
+      return null;
+    }
+    try {
+      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
+        supabase.auth.getSession(),
+        getClientDeviceId(),
+      ]);
+      const q = await getShareImportQuotaAction(sessionData?.session?.access_token, clientDeviceId);
+      setQuota(q);
+      return q;
+    } catch {
+      return null;
+    }
+  }, [user?.id]);
+
   useEffect(() => {
+    loadQuota();
+  }, [loadQuota]);
+
+  useEffect(() => {
+    let cancelled = false;
     const fetchSharedDeck = async () => {
       setIsLoading(true);
       setNotFound(false);
       try {
-        const { data, error } = await supabase
-          .from('decks')
-          .select('id, title, description, color, is_public, share_id, created_at, cards(id, front, back, card_format, card_type)')
-          .eq('share_id', shareId)
-          .eq('is_public', true)
-          .single();
-
-        if (error || !data) {
-          console.warn('Mazo compartido no encontrado:', error);
+        const res = await getSharedDeckPreviewAction(shareId);
+        if (cancelled) return;
+        if (!res.found || !res.deck) {
           setNotFound(true);
         } else {
-          const rawCards = Array.isArray(data.cards) ? data.cards : [];
-          setDeck({
-            ...(data as unknown as SharedDeckData),
-            cards: rawCards as unknown as SharedDeckData['cards'],
-          });
+          setDeck(res.deck);
         }
       } catch (err) {
         console.error('Error al cargar el mazo compartido:', err);
-        setNotFound(true);
+        if (!cancelled) setNotFound(true);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     fetchSharedDeck();
+    return () => {
+      cancelled = true;
+    };
   }, [shareId]);
 
   const handleImport = useCallback(async () => {
-    if (!deck) return;
+    if (!deck || isImporting) return;
 
     if (!user?.id) {
       if (typeof window !== 'undefined') {
@@ -100,8 +109,12 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
     setImportError(null);
 
     try {
-      const targetUserId = user.id;
-      const result = await importSharedDeck(shareId, targetUserId);
+      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
+        supabase.auth.getSession(),
+        getClientDeviceId(),
+      ]);
+      const accessToken = sessionData?.session?.access_token;
+      const result = await importSharedDeck(shareId, accessToken, clientDeviceId);
 
       if (!result.success || !result.newDeckId) {
         if (result.error === 'AUTH_REQUIRED') {
@@ -113,7 +126,25 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
           router.push('/login?next=' + encodeURIComponent('/shared/' + shareId + '?autoImport=1'));
           return;
         }
-        setImportError(result.error || 'No se pudo importar el mazo. Inténtalo de nuevo.');
+
+        if (
+          result.error === 'AD_REQUIRED' ||
+          result.error === 'FREE_MONTHLY_LIMIT_REACHED' ||
+          result.error === 'PRO_MONTHLY_LIMIT_REACHED' ||
+          result.error === 'DEVICE_LIMIT_REACHED'
+        ) {
+          await loadQuota();
+          setShowImportGate(true);
+          setIsImporting(false);
+          return;
+        }
+
+        setImportError(
+          result.message ||
+            (result.error === 'NOT_FOUND'
+              ? t('shared_page.not_found_desc', 'Este mazo ya no está disponible o su enlace fue desactivado.')
+              : t('shared_page.import_error', 'No se pudo importar el mazo. Inténtalo de nuevo.'))
+        );
         setIsImporting(false);
         return;
       }
@@ -125,7 +156,7 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
       setImportError(msg);
       setIsImporting(false);
     }
-  }, [deck, user?.id, shareId, router]);
+  }, [deck, isImporting, user?.id, shareId, router, loadQuota, t]);
 
   // Auto-importación al regresar autenticado tras login/signup
   useEffect(() => {
@@ -180,17 +211,20 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
           </div>
           <div className="space-y-2">
             <h1 className="text-xl font-bold text-white tracking-tight">
-              Mazo no disponible
+              {t('shared_page.not_found_title', 'Mazo no disponible')}
             </h1>
             <p className="text-xs text-neutral-400 leading-relaxed">
-              El mazo que intentas ver no existe, su enlace ha caducado o su propietario ha desactivado el acceso público.
+              {t(
+                'shared_page.not_found_desc',
+                'El mazo que intentas ver no existe, su enlace ha sido desactivado o su propietario cerró el acceso público.'
+              )}
             </p>
           </div>
           <Link
             href="/decks"
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-semibold transition active:scale-95"
           >
-            <span>Ir a Mis Mazos</span>
+            <span>{t('shared_page.go_to_decks', 'Ir a Mis Mazos')}</span>
             <span>→</span>
           </Link>
         </div>
@@ -198,9 +232,9 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
     );
   }
 
-  const cardsCount = deck.cards?.length || 0;
-  const previewCards = (deck.cards || []).slice(0, 3);
-  const remainingCardsCount = Math.max(0, cardsCount - 3);
+  const cardsCount = deck.cardsCount || 0;
+  const previewCards = (deck.previewCards || []).slice(0, 3);
+  const remainingCardsCount = Math.max(0, cardsCount - previewCards.length);
   const accentColor = deck.color || '#6366f1';
 
   return (
@@ -223,7 +257,7 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
             href="/decks"
             className="text-xs font-medium text-neutral-400 hover:text-white px-3 py-1.5 rounded-xl hover:bg-neutral-900 transition flex items-center gap-1.5"
           >
-            <span>Mis Mazos</span>
+            <span>{t('shared_page.my_decks', 'Mis Mazos')}</span>
             <span>→</span>
           </Link>
         </div>
@@ -236,7 +270,9 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
           <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-3 shadow-lg">
             <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
             <div className="leading-relaxed">
-              <strong className="font-semibold block text-rose-200">Error al importar:</strong>
+              <strong className="font-semibold block text-rose-200">
+                {t('shared_page.import_error_title', 'Error al importar:')}
+              </strong>
               {importError}
             </div>
           </div>
@@ -254,7 +290,7 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
           <div className="flex items-center justify-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
               <span>🔗</span>
-              <span>Mazo Compartido Público</span>
+              <span>{t('shared_page.public_badge', 'Mazo Compartido Público')}</span>
             </span>
           </div>
 
@@ -270,7 +306,7 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
-              {deck.description || 'Mazo de estudio con tarjetas de repetición espaciada.'}
+              {deck.description || t('shared_page.default_desc', 'Mazo de estudio con tarjetas de repetición espaciada.')}
             </p>
           </div>
 
@@ -278,16 +314,34 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
           <div className="flex items-center justify-center gap-3 flex-wrap pt-1">
             <div className="px-4 py-2 rounded-xl bg-neutral-950/80 border border-neutral-800 text-xs font-medium text-neutral-300 flex items-center gap-2">
               <span className="text-indigo-400 font-bold font-mono text-sm">{cardsCount}</span>
-              <span>{cardsCount === 1 ? 'tarjeta disponible' : 'tarjetas disponibles'}</span>
+              <span>
+                {cardsCount === 1
+                  ? t('shared_page.card_available', 'tarjeta disponible')
+                  : t('shared_page.cards_available', 'tarjetas disponibles')}
+              </span>
             </div>
             <div className="px-4 py-2 rounded-xl bg-neutral-950/80 border border-neutral-800 text-xs font-medium text-neutral-300 flex items-center gap-2">
               <span>🌱</span>
-              <span>FSRS virgen (estudio desde cero)</span>
+              <span>{t('shared_page.virgin_fsrs', 'FSRS virgen (estudio desde cero)')}</span>
             </div>
           </div>
 
+          {/* Quota Summary if logged in */}
+          {user && quota?.success && !quota.isAdmin && (
+            <div className="max-w-md mx-auto flex items-center justify-between px-3.5 py-2 rounded-xl bg-neutral-950/80 border border-neutral-800 text-[11px] text-neutral-300">
+              <span>
+                {quota.isPro
+                  ? t('shared_page.import_quota_pro', 'Importaciones PRO este mes (sin vídeo)')
+                  : t('shared_page.import_quota_free', 'Importaciones Free este mes (1 vídeo c/u)')}
+              </span>
+              <span className="font-mono font-bold text-white">
+                {quota.importsCount} / {quota.importLimit}
+              </span>
+            </div>
+          )}
+
           {/* Main Action Button: Importar a mis Mazos */}
-          <div className="pt-3 max-w-md mx-auto">
+          <div className="pt-2 max-w-md mx-auto space-y-4">
             <button
               type="button"
               disabled={isImporting}
@@ -297,22 +351,41 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
               {isImporting ? (
                 <>
                   <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Importando y configurando tarjetas vírgenes...</span>
+                  <span>{t('shared_page.importing_btn', 'Importando y configurando tarjetas vírgenes...')}</span>
                 </>
               ) : (
                 <>
                   <span className="text-lg">📥</span>
-                  <span>Importar a mis Mazos</span>
+                  <span>{t('shared_page.import_btn', 'Importar a mis Mazos')}</span>
                 </>
               )}
             </button>
+
+            {showImportGate && user && (
+              <ShareImportGateCard
+                action="import"
+                quota={quota}
+                userId={user.id}
+                userEmail={user.email}
+                onQuotaUpdated={(q) => setQuota(q)}
+                onUnlocked={async () => {
+                  setShowImportGate(false);
+                  await handleImport();
+                }}
+                onError={(msg) => setImportError(msg)}
+              />
+            )}
+
             {!user && (
-              <p className="text-xs font-medium text-indigo-300 mt-2.5">
-                Inicia sesión o crea tu cuenta gratis para guardarlo en tu colección
+              <p className="text-xs font-medium text-indigo-300">
+                {t('shared_page.login_hint', 'Inicia sesión o crea tu cuenta gratis para guardarlo en tu colección')}
               </p>
             )}
-            <p className="text-[11px] text-neutral-500 mt-2">
-              Al importar, se creará una copia completa en tu colección. Tus repasos comenzarán desde cero.
+            <p className="text-[11px] text-neutral-500">
+              {t(
+                'shared_page.import_hint',
+                'Al importar, se creará una copia completa en tu colección. Tus repasos comenzarán desde cero.'
+              )}
             </p>
           </div>
         </div>
@@ -322,16 +395,20 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-white tracking-wide uppercase flex items-center gap-2">
               <span>👁️</span>
-              <span>Vista previa ({Math.min(3, cardsCount)} de {cardsCount} tarjetas)</span>
+              <span>
+                {t('shared_page.preview_title', 'Vista previa ({shown} de {total} tarjetas)')
+                  .replace('{shown}', String(Math.min(3, cardsCount)))
+                  .replace('{total}', String(cardsCount))}
+              </span>
             </h2>
             <span className="text-xs text-neutral-500 font-mono">
-              Primeras 3 preguntas
+              {t('shared_page.preview_sub', 'Primeras 3 preguntas')}
             </span>
           </div>
 
           {previewCards.length === 0 ? (
             <div className="p-8 text-center rounded-2xl border border-neutral-800 bg-neutral-900/40 text-neutral-400 text-xs">
-              Este mazo no tiene tarjetas todavía.
+              {t('shared_page.no_cards', 'Este mazo no tiene tarjetas todavía.')}
             </div>
           ) : (
             <div className="space-y-3.5">
@@ -341,7 +418,9 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
                   className="rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4 sm:p-5 shadow-sm space-y-2 hover:border-neutral-700/80 transition"
                 >
                   <div className="flex items-center justify-between text-[11px] text-neutral-400 font-mono pb-2 border-b border-neutral-800/60">
-                    <span className="font-semibold text-indigo-400">Tarjeta #{idx + 1}</span>
+                    <span className="font-semibold text-indigo-400">
+                      {t('shared_page.card_number', 'Tarjeta #{num}').replace('{num}', String(idx + 1))}
+                    </span>
                     <span className="px-2 py-0.5 rounded bg-neutral-800 text-neutral-300 text-[10px] uppercase">
                       {card.card_format || 'básica'}
                     </span>
@@ -361,10 +440,16 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
               {remainingCardsCount > 0 && (
                 <div className="p-4 rounded-2xl border border-dashed border-neutral-800 bg-neutral-950/50 text-center space-y-1">
                   <p className="text-xs font-semibold text-neutral-300">
-                    +{remainingCardsCount} {remainingCardsCount === 1 ? 'tarjeta adicional más' : 'tarjetas adicionales más'}
+                    +{remainingCardsCount}{' '}
+                    {remainingCardsCount === 1
+                      ? t('shared_page.more_card_singular', 'tarjeta adicional más')
+                      : t('shared_page.more_card_plural', 'tarjetas adicionales más')}
                   </p>
                   <p className="text-[11px] text-neutral-500">
-                    Todas las tarjetas del mazo se incluirán automáticamente cuando hagas clic en &ldquo;Importar a mis Mazos&rdquo;.
+                    {t(
+                      'shared_page.all_included_hint',
+                      'Todas las tarjetas del mazo se incluirán automáticamente cuando hagas clic en "Importar a mis Mazos".'
+                    )}
                   </p>
                 </div>
               )}

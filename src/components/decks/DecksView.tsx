@@ -129,7 +129,7 @@ function DecksViewContent() {
   const [isMoving, setIsMoving] = useState(false);
 
   // Compartir Mazo
-  const [sharingDeck, setSharingDeck] = useState<DeckWithStats | null>(null);
+  const [sharingDeckId, setSharingDeckId] = useState<string | null>(null);
 
   // Formulario Crear
   const [newTitle, setNewTitle] = useState('');
@@ -505,7 +505,7 @@ function DecksViewContent() {
 
   // Abrir Modal de Compartir Mazo
   const handleOpenShare = (deck: DeckWithStats) => {
-    setSharingDeck(deck);
+    setSharingDeckId(deck.id);
   };
 
   // Confirmar Reubicación (Mover elemento)
@@ -2120,9 +2120,9 @@ function DecksViewContent() {
 
       {/* Modal: Compartir Mazo */}
       <ShareDeckModal
-        isOpen={sharingDeck !== null}
-        onClose={() => setSharingDeck(null)}
-        deck={sharingDeck}
+        isOpen={sharingDeckId !== null}
+        onClose={() => setSharingDeckId(null)}
+        deck={sharingDeckId ? decks.find((d) => d.id === sharingDeckId) || null : null}
       />
     </div>
   );

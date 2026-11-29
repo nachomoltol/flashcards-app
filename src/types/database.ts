@@ -31,6 +31,11 @@ export type Database = {
           subscription_status?: string | null
           guides_unlocked_this_month?: number
           guides_reset_at?: string
+          shares_count_this_month?: number
+          share_credits?: number
+          imports_count_this_month?: number
+          import_credits?: number
+          share_import_reset_at?: string | null
           created_at: string
           updated_at: string
         }
@@ -50,6 +55,11 @@ export type Database = {
           subscription_status?: string | null
           guides_unlocked_this_month?: number
           guides_reset_at?: string
+          shares_count_this_month?: number
+          share_credits?: number
+          imports_count_this_month?: number
+          import_credits?: number
+          share_import_reset_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -69,6 +79,11 @@ export type Database = {
           subscription_status?: string | null
           guides_unlocked_this_month?: number
           guides_reset_at?: string
+          shares_count_this_month?: number
+          share_credits?: number
+          imports_count_this_month?: number
+          import_credits?: number
+          share_import_reset_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -190,6 +205,8 @@ export type Database = {
           welcome_generations_used: number
           generations_count: number
           guides_unlocked_this_month: number
+          shares_count_this_month?: number
+          imports_count_this_month?: number
           reset_at: string
           last_seen_user_id: string | null
           updated_at: string
@@ -199,6 +216,8 @@ export type Database = {
           welcome_generations_used?: number
           generations_count?: number
           guides_unlocked_this_month?: number
+          shares_count_this_month?: number
+          imports_count_this_month?: number
           reset_at?: string
           last_seen_user_id?: string | null
           updated_at?: string
@@ -208,6 +227,8 @@ export type Database = {
           welcome_generations_used?: number
           generations_count?: number
           guides_unlocked_this_month?: number
+          shares_count_this_month?: number
+          imports_count_this_month?: number
           reset_at?: string
           last_seen_user_id?: string | null
           updated_at?: string
@@ -528,9 +549,61 @@ export type Database = {
       import_shared_deck: {
         Args: {
           p_share_id: string
-          p_target_user_id: string
+          p_target_user_id?: string | null
         }
         Returns: string
+      }
+      import_shared_deck_v2: {
+        Args: {
+          p_share_id: string
+          p_target_user_id?: string | null
+          p_device_id?: string | null
+          p_is_admin_email?: boolean
+          p_is_test_device?: boolean
+        }
+        Returns: Json
+      }
+      get_shared_deck_preview: {
+        Args: {
+          p_share_id: string
+        }
+        Returns: Json
+      }
+      get_share_import_quota: {
+        Args: {
+          p_user_id?: string | null
+          p_device_id?: string | null
+          p_is_admin_email?: boolean
+          p_is_test_device?: boolean
+        }
+        Returns: Json
+      }
+      claim_share_import_ad_credit: {
+        Args: {
+          p_user_id: string
+          p_action: string
+          p_device_id?: string | null
+          p_is_admin_email?: boolean
+          p_is_test_device?: boolean
+        }
+        Returns: Json
+      }
+      activate_deck_share: {
+        Args: {
+          p_deck_id: string
+          p_user_id?: string | null
+          p_device_id?: string | null
+          p_is_admin_email?: boolean
+          p_is_test_device?: boolean
+        }
+        Returns: Json
+      }
+      revoke_deck_share: {
+        Args: {
+          p_deck_id: string
+          p_user_id?: string | null
+        }
+        Returns: Json
       }
       set_user_tier: {
         Args: {
