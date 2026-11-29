@@ -12,8 +12,9 @@ import {
   Download,
   ChevronRight,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { useLanguageStore } from '@/stores';
-import { usePlatform } from '@/lib/platform';
+import { detectPlatform, type PlatformInfo } from '@/lib/platform';
 import { supabase } from '@/lib/supabase';
 import { getClientDeviceId } from '@/lib/deviceId';
 import { showAdMobRewardedAd, preloadRewardedAd } from '@/lib/admob';
@@ -44,7 +45,7 @@ export function ShareImportGateCard({
 }: ShareImportGateCardProps) {
   const { t, language } = useLanguageStore();
   const isEn = language === 'en';
-  const platform = usePlatform();
+  const [clientPlatform, setClientPlatform] = useState<PlatformInfo | null>(null);
 
   const [isWatchingAd, setIsWatchingAd] = useState(false);
   const [isCheckingBalance, setIsCheckingBalance] = useState(false);
@@ -52,10 +53,27 @@ export function ShareImportGateCard({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
-    if (platform.isNativeApp) {
+    const detected = detectPlatform();
+    setClientPlatform(detected);
+    if (detected.isNativeApp || Capacitor.isNativePlatform()) {
       preloadRewardedAd().catch(() => {});
     }
-  }, [platform.isNativeApp]);
+  }, []);
+
+  // Fail-closed hasta detectar plataforma en cliente: nunca renderiza compra PRO en iOS/Android nativo
+  if (!clientPlatform) {
+    return null;
+  }
+
+  const isCapacitorNative = Capacitor.isNativePlatform();
+  const isNativeContainer =
+    isCapacitorNative ||
+    clientPlatform.isNativeApp ||
+    clientPlatform.isNativeIOS ||
+    clientPlatform.isNativeAndroid ||
+    clientPlatform.isTWA ||
+    clientPlatform.isAndroidWebView;
+  const isNativeAdCapable = isCapacitorNative || clientPlatform.isNativeApp;
 
   const isShare = action === 'share';
   const isProOrAdmin = Boolean(quota?.isPro || quota?.isAdmin);
@@ -97,8 +115,8 @@ export function ShareImportGateCard({
         action,
         token,
         {
-          isNative: platform.isNativeApp,
-          platform: platform.isNativeAndroid ? 'android' : platform.isNativeIOS ? 'ios' : 'web',
+          isNative: isNativeAdCapable,
+          platform: clientPlatform.isNativeAndroid ? 'android' : clientPlatform.isNativeIOS ? 'ios' : 'web',
         },
         clientDeviceId
       );
@@ -241,7 +259,7 @@ export function ShareImportGateCard({
                     'share_quota.pro_limit_desc',
                     'Has utilizado tus 10 cupos mensuales del plan PRO (independiente de tus 100 generaciones). Se renovará automáticamente el próximo mes.'
                   )
-                : platform.isNativeIOS
+                : isNativeContainer
                 ? t(
                     'share_quota.free_limit_ios_desc',
                     'Has alcanzado el límite mensual gratuito de 3 este mes. Tu cuota se renovará automáticamente el próximo mes.'
@@ -254,7 +272,7 @@ export function ShareImportGateCard({
           </div>
         </div>
 
-        {!isProOrAdmin && !platform.isNativeApp && (
+        {!isProOrAdmin && !isNativeContainer && (
           <button
             type="button"
             disabled={isSubscribing}
@@ -302,29 +320,40 @@ export function ShareImportGateCard({
             )}
       </p>
 
-      {platform.isNativeApp ? (
-        <button
-          type="button"
-          disabled={isWatchingAd}
-          onClick={handleWatchRewardedVideo}
-          className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:to-amber-400 text-neutral-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
-        >
-          {isWatchingAd ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{t('share_quota.loading_video', 'Cargando vídeo bonificado...')}</span>
-            </>
-          ) : (
-            <>
-              <Tv className="w-4 h-4" />
-              <span>
-                {isShare
-                  ? t('share_quota.watch_to_share', 'Ver vídeo corto y compartir enlace')
-                  : t('share_quota.watch_to_import', 'Ver vídeo corto e importar mazo')}
-              </span>
-            </>
-          )}
-        </button>
+      {isNativeContainer ? (
+        isNativeAdCapable ? (
+          <button
+            type="button"
+            disabled={isWatchingAd}
+            onClick={handleWatchRewardedVideo}
+            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:to-amber-400 text-neutral-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
+          >
+            {isWatchingAd ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{t('share_quota.loading_video', 'Cargando vídeo bonificado...')}</span>
+              </>
+            ) : (
+              <>
+                <Tv className="w-4 h-4" />
+                <span>
+                  {isShare
+                    ? t('share_quota.watch_to_share', 'Ver vídeo corto y compartir enlace')
+                    : t('share_quota.watch_to_import', 'Ver vídeo corto e importar mazo')}
+                </span>
+              </>
+            )}
+          </button>
+        ) : (
+          <p className="text-[11px] font-medium text-neutral-600 dark:text-neutral-300">
+            {t(
+              'share_quota.native_ad_app_required',
+              isEn
+                ? 'Rewarded videos require the official Flashmente app installed from App Store or Google Play.'
+                : 'Los vídeos bonificados requieren la app oficial de Flashmente instalada desde App Store o Google Play.'
+            )}
+          </p>
+        )
       ) : (
         <div className="space-y-2.5">
           {/* Opción 1 Web: PRO sin vídeos */}
