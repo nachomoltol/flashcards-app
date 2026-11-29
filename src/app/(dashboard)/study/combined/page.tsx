@@ -313,7 +313,11 @@ function CombinedStudyContent() {
         }
 
         const sessionRating: FSRSRating = safeDays <= 1 ? 2 : safeDays >= 7 ? 4 : 3;
-        setSessionReviews((prev) => [...prev, { rating: sessionRating, cardId: currentCard.id }]);
+        if (!isTutorDrawerOpen) {
+          setSessionReviews((prev) => [...prev, { rating: sessionRating, cardId: currentCard.id }]);
+        }
+        setQueue((prev) => prev.filter((c, idx) => idx <= currentIndex || c.id !== currentCard.id));
+        setIsTutorDrawerOpen(false);
         setIsCustomDaysOpen(false);
         setIsAnswerRevealed(false);
         setSelectedOptionForTutor(undefined);
@@ -323,7 +327,7 @@ function CombinedStudyContent() {
         setIsApplyingCustomDays(false);
       }
     },
-    [currentCard, isApplyingCustomDays, isFreePracticeMode, recordCustomDaysReview, t]
+    [currentCard, currentIndex, isApplyingCustomDays, isFreePracticeMode, isTutorDrawerOpen, recordCustomDaysReview, t]
   );
 
   // Avanzar a la siguiente tarjeta tras la interacción o decisión en el Tutor Socrático
@@ -353,6 +357,9 @@ function CombinedStudyContent() {
     if (success) {
       const newQueue = queue.filter((c) => c.id !== cardIdToDelete);
       setQueue(newQueue);
+      setIsTutorDrawerOpen(false);
+      setIsCustomDaysOpen(false);
+      setSelectedOptionForTutor(undefined);
       setIsAnswerRevealed(false);
     }
   };
@@ -1019,6 +1026,7 @@ function CombinedStudyContent() {
             className="flex-1 min-h-0 overflow-y-auto pr-2 sm:pr-3 py-1.5 overscroll-contain"
           >
             <FormattedCardView
+              key={`${currentCard.id}-${currentIndex}`}
               cardId={currentCard.id}
               front={currentCard.front}
               back={currentCard.back}
@@ -1063,19 +1071,40 @@ function CombinedStudyContent() {
             </button>
           ) : isTutorDrawerOpen ? (
             /* Cajón Sutil del Tutor Socrático tras fallo con Again */
-            <SocraticTutorDrawer
-              isOpen={isTutorDrawerOpen}
-              deckTitle={currentCard?.decks?.title || 'Estudio Combinado'}
-              question={currentCard?.front || ''}
-              options={
-                currentCard?.card_type === 'multiple_choice' || currentCard?.card_format === 'multiple_choice'
-                  ? parseMultipleChoice(currentCard.front).options.map((o) => `${o.key}) ${o.text}`)
-                  : undefined
-              }
-              correctAnswer={currentCard?.back || ''}
-              selectedAnswer={selectedOptionForTutor}
-              onContinue={handleContinueAfterAgain}
-            />
+            <div className="space-y-2">
+              {saveError && (
+                <div
+                  role="alert"
+                  className="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-medium flex items-center justify-between gap-2"
+                >
+                  <span>{saveError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSaveError(null)}
+                    className="p-0.5 rounded hover:bg-rose-500/20 shrink-0 cursor-pointer"
+                    aria-label={t('common.close', 'Cerrar')}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+              <SocraticTutorDrawer
+                key={`${currentCard?.id || 'tutor'}-${currentIndex}`}
+                isOpen={isTutorDrawerOpen}
+                deckTitle={currentCard?.decks?.title || 'Estudio Combinado'}
+                question={currentCard?.front || ''}
+                options={
+                  currentCard?.card_type === 'multiple_choice' || currentCard?.card_format === 'multiple_choice'
+                    ? parseMultipleChoice(currentCard.front).options.map((o) => `${o.key}) ${o.text}`)
+                    : undefined
+                }
+                correctAnswer={currentCard?.back || ''}
+                selectedAnswer={selectedOptionForTutor}
+                onContinue={handleContinueAfterAgain}
+                onScheduleDays={!isFreePracticeMode ? handleCustomDaysSelect : undefined}
+                isSchedulingDays={isApplyingCustomDays}
+              />
+            </div>
           ) : (
             /* FSRS 4 Rating Buttons */
             <div className="space-y-1.5 sm:space-y-2 animate-in fade-in duration-200">

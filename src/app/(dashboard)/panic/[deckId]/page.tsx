@@ -66,6 +66,7 @@ export default function PanicPage({ params }: PanicPageProps) {
   });
 
   const [isAnswerRevealed, setIsAnswerRevealed] = useState(false);
+  const [cardTurn, setCardTurn] = useState(0);
 
   // Cargar el mazo y las tarjetas si aún no están cargados
   useEffect(() => {
@@ -111,6 +112,7 @@ export default function PanicPage({ params }: PanicPageProps) {
     (filter: PanicFilter) => {
       initPanicSession(allCards, filter, deckId, customCardIds);
       setIsAnswerRevealed(false);
+      setCardTurn((prev) => prev + 1);
     },
     [allCards, deckId, customCardIds, initPanicSession]
   );
@@ -118,11 +120,13 @@ export default function PanicPage({ params }: PanicPageProps) {
   // Acciones de calificación
   const handleKnown = useCallback(() => {
     setIsAnswerRevealed(false);
+    setCardTurn((prev) => prev + 1);
     markKnown();
   }, [markKnown]);
 
   const handleFailed = useCallback(() => {
     setIsAnswerRevealed(false);
+    setCardTurn((prev) => prev + 1);
     markFailed();
   }, [markFailed]);
 
@@ -522,7 +526,9 @@ export default function PanicPage({ params }: PanicPageProps) {
             {/* Flashcard Content */}
             <div className="flex-1 min-h-0 overflow-y-auto pr-1">
               <FormattedCardView
+                key={`${currentCard.id}-${cardTurn}`}
                 cardId={currentCard.id}
+                resetKey={cardTurn}
                 front={currentCard.front}
                 back={currentCard.back}
                 notes={currentCard.notes}

@@ -7,6 +7,7 @@ import { Volume2, Check, X, Lightbulb } from 'lucide-react';
 
 export interface FormattedCardViewProps {
   cardId?: string;
+  resetKey?: string | number;
   front: string;
   back: string;
   notes?: string | null;
@@ -266,6 +267,7 @@ export function parseBackContent(
 
 export function FormattedCardView({
   cardId,
+  resetKey,
   front,
   back,
   notes,
@@ -277,12 +279,15 @@ export function FormattedCardView({
   className = '',
 }: FormattedCardViewProps) {
   const { t, language } = useLanguageStore();
-  const [selectedOption, setSelectedOption] = useState<string | null>(null);
+  // Clave síncrona de ámbito: evita arrastre o parpadeo de 1 frame al cambiar o reencolar tarjeta
+  const selectionScopeKey = `${cardId ?? ''}\0${front}\0${resetKey ?? ''}`;
+  const [selectionState, setSelectionState] = useState<{
+    scopeKey: string;
+    option: string | null;
+  }>({ scopeKey: selectionScopeKey, option: null });
 
-  // Reiniciar selección al cambiar de tarjeta o anverso
-  useEffect(() => {
-    setSelectedOption(null);
-  }, [cardId, front]);
+  const selectedOption =
+    selectionState.scopeKey === selectionScopeKey ? selectionState.option : null;
 
   // Normalizar el formato efectivo
   const resolvedFormat: CardFormat =
@@ -426,12 +431,12 @@ export function FormattedCardView({
 
               return (
                 <button
-                  key={`${cardId || 'card'}-opt-${index}-${letter}`}
+                  key={`${selectionScopeKey}-opt-${index}-${letter}`}
                   type="button"
                   disabled={!interactive || isRevealed}
                   onClick={(e) => {
                     (e.currentTarget as HTMLElement)?.blur();
-                    setSelectedOption(opt.key);
+                    setSelectionState({ scopeKey: selectionScopeKey, option: opt.key });
                     onOptionSelect?.(opt.key);
                   }}
                   className={`${
@@ -464,11 +469,12 @@ export function FormattedCardView({
         {resolvedFormat === 'true_false' && (
           <div className="flex items-center gap-3 pt-2">
             <button
+              key={`${selectionScopeKey}-tf-true`}
               type="button"
               disabled={!interactive || isRevealed}
               onClick={(e) => {
                 (e.currentTarget as HTMLElement)?.blur();
-                setSelectedOption('true');
+                setSelectionState({ scopeKey: selectionScopeKey, option: 'true' });
                 onOptionSelect?.('true');
               }}
               className={`flex-1 ${
@@ -488,11 +494,12 @@ export function FormattedCardView({
             </button>
 
             <button
+              key={`${selectionScopeKey}-tf-false`}
               type="button"
               disabled={!interactive || isRevealed}
               onClick={(e) => {
                 (e.currentTarget as HTMLElement)?.blur();
-                setSelectedOption('false');
+                setSelectionState({ scopeKey: selectionScopeKey, option: 'false' });
                 onOptionSelect?.('false');
               }}
               className={`flex-1 ${

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { ArrowRight, Sparkles, Loader2, AlertCircle, Video, CheckCircle2, Send } from 'lucide-react';
+import { ArrowRight, Sparkles, Loader2, AlertCircle, Video, CheckCircle2, Send, Calendar } from 'lucide-react';
 import { useLanguageStore, useAuthStore, useProModalStore } from '@/stores';
 import { supabase } from '@/lib/supabase';
 import { askSocraticTutorAction, getTutorQuotaStatusAction, type TutorQuotaStatus } from '@/app/actions/socraticTutor';
@@ -14,6 +14,8 @@ interface SocraticTutorDrawerProps {
   correctAnswer: string;
   selectedAnswer?: string;
   onContinue: () => void;
+  onScheduleDays?: (days: number) => Promise<void> | void;
+  isSchedulingDays?: boolean;
 }
 
 export function SocraticTutorDrawer({
@@ -24,6 +26,8 @@ export function SocraticTutorDrawer({
   correctAnswer,
   selectedAnswer,
   onContinue,
+  onScheduleDays,
+  isSchedulingDays = false,
 }: SocraticTutorDrawerProps) {
   const { t, language } = useLanguageStore();
   const { user } = useAuthStore();
@@ -40,6 +44,8 @@ export function SocraticTutorDrawer({
   const [isAskingFollowUp, setIsAskingFollowUp] = useState(false);
   const [hasAskedFollowUp, setHasAskedFollowUp] = useState(false);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const [isDaysPickerOpen, setIsDaysPickerOpen] = useState(false);
+  const [customDaysInput, setCustomDaysInput] = useState('2');
 
   // Cargar cuota del tutor al abrirse
   const fetchQuota = useCallback(async () => {
@@ -62,6 +68,8 @@ export function SocraticTutorDrawer({
       setIsAskingFollowUp(false);
       setHasAskedFollowUp(false);
       setFollowUpError(null);
+      setIsDaysPickerOpen(false);
+      setCustomDaysInput('2');
       fetchQuota();
     }
   }, [isOpen, question, fetchQuota]);
@@ -362,6 +370,73 @@ export function SocraticTutorDrawer({
                 <span className="hidden sm:inline">{t('socratic_tutor.send_btn', 'Preguntar')}</span>
               </button>
             </form>
+          )}
+
+          {/* Atajo discreto para reprogramar días al cerrar el Tutor Socrático */}
+          {onScheduleDays && (
+            <div className="pt-1.5 border-t border-amber-500/20 space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-neutral-600 dark:text-neutral-300 flex items-center gap-1 mr-0.5">
+                  <Calendar className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+                  <span>{t('socratic_tutor.reschedule_label', 'Reprogramar:')}</span>
+                </span>
+                {[1, 2, 3].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    disabled={isSchedulingDays}
+                    onClick={() => onScheduleDays(d)}
+                    className="px-2 py-1 rounded-lg text-[11px] font-mono font-semibold bg-white/80 dark:bg-neutral-900/80 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 text-neutral-700 dark:text-neutral-200 border border-neutral-300/80 dark:border-neutral-700/80 transition active:scale-95 cursor-pointer disabled:opacity-50"
+                  >
+                    {d}d
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={isSchedulingDays}
+                  onClick={() => setIsDaysPickerOpen((prev) => !prev)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition active:scale-95 cursor-pointer disabled:opacity-50 ${
+                    isDaysPickerOpen
+                      ? 'bg-indigo-600 text-white border-indigo-500'
+                      : 'bg-white/80 dark:bg-neutral-900/80 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200 border-neutral-300/80 dark:border-neutral-700/80'
+                  }`}
+                >
+                  {t('socratic_tutor.choose_days_btn', 'Elegir días...')}
+                </button>
+              </div>
+
+              {isDaysPickerOpen && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    value={customDaysInput}
+                    onChange={(e) => setCustomDaysInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const val = parseInt(customDaysInput, 10);
+                        if (val >= 1) onScheduleDays(val);
+                      }
+                    }}
+                    placeholder={t('socratic_tutor.days_placeholder', 'Días')}
+                    className="w-20 px-2.5 py-1 text-xs font-mono text-center rounded-lg bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSchedulingDays || !customDaysInput || parseInt(customDaysInput, 10) < 1}
+                    onClick={() => {
+                      const val = parseInt(customDaysInput, 10);
+                      if (val >= 1) onScheduleDays(val);
+                    }}
+                    className="px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition active:scale-95 cursor-pointer disabled:opacity-50"
+                  >
+                    {t('socratic_tutor.apply_days_btn', 'Fijar')}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           {/* Botón de Avance con Estilo Dark Premium */}

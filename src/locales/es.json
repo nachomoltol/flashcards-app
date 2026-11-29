@@ -232,6 +232,13 @@
     "reps": "Reps:",
     "lapses": "Lapsos:",
     "stability": "Estabilidad:",
+    "postpone_btn": "Aplazar",
+    "postpone_title": "¿En cuántos días quieres volver a ver esta tarjeta?",
+    "postpone_placeholder": "Días",
+    "postpone_apply": "Fijar",
+    "postpone_scheduled_in": "Próximo repaso: {interval}",
+    "postpone_due_today": "Pendiente hoy",
+    "postpone_error": "No se pudo aplazar la tarjeta. Inténtalo de nuevo.",
     "search_cards_placeholder": "Buscar por pregunta o respuesta...",
     "no_search_results": "No se encontraron tarjetas que coincidan con",
     "clear_search": "Limpiar búsqueda",
@@ -854,7 +861,11 @@
     "send_btn": "Preguntar",
     "max_turn_reached": "Consulta socrática completada",
     "followup_title": "Aclaración del Tutor",
-    "loading_followup": "Resolviendo tu duda..."
+    "loading_followup": "Resolviendo tu duda...",
+    "reschedule_label": "Reprogramar:",
+    "choose_days_btn": "Elegir días...",
+    "days_placeholder": "Días",
+    "apply_days_btn": "Fijar"
   },
   "quick_guide": {
     "button": "Guía Rápida",

@@ -232,6 +232,13 @@
     "reps": "Reps:",
     "lapses": "Lapses:",
     "stability": "Stability:",
+    "postpone_btn": "Postpone",
+    "postpone_title": "In how many days do you want to see this card again?",
+    "postpone_placeholder": "Days",
+    "postpone_apply": "Set",
+    "postpone_scheduled_in": "Next review: {interval}",
+    "postpone_due_today": "Due today",
+    "postpone_error": "Could not postpone the card. Please try again.",
     "search_cards_placeholder": "Search by question or answer...",
     "no_search_results": "No cards found matching",
     "clear_search": "Clear search",
@@ -855,7 +862,11 @@
     "send_btn": "Ask",
     "max_turn_reached": "Socratic consultation complete",
     "followup_title": "Tutor Clarification",
-    "loading_followup": "Clarifying your doubt..."
+    "loading_followup": "Clarifying your doubt...",
+    "reschedule_label": "Reschedule:",
+    "choose_days_btn": "Choose days...",
+    "days_placeholder": "Days",
+    "apply_days_btn": "Set"
   },
   "quick_guide": {
     "button": "Quick Guide",
