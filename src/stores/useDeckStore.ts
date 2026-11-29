@@ -45,7 +45,7 @@ interface DeckState {
 }
 
 interface DeckWithCardsQuery extends DeckRow {
-  cards: { id: string; due: string; state?: number; reps?: number }[];
+  cards: { id: string; due: string; state?: number; reps?: number; last_review?: string | null }[];
 }
 
 export const useDeckStore = create<DeckState>((set, get) => ({
@@ -100,7 +100,7 @@ export const useDeckStore = create<DeckState>((set, get) => ({
 
       const { data, error } = await supabase
         .from('decks')
-        .select('*, cards(id, due, state, reps)')
+        .select('*, cards(id, due, state, reps, last_review)')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false });
 
@@ -148,7 +148,7 @@ export const useDeckStore = create<DeckState>((set, get) => ({
     try {
       const { data, error } = await supabase
         .from('decks')
-        .select('*, cards(id, due, state, reps)')
+        .select('*, cards(id, due, state, reps, last_review)')
         .eq('id', id.trim())
         .single();
 

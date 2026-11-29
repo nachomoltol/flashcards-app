@@ -9,6 +9,7 @@ import { toLocalDateString } from '@/lib/stats/streak';
 import {
   previewNextIntervals,
   sortStudyQueuePrioritizingReviews,
+  formatReviewInterval,
   type FSRSRating,
 } from '@/lib/fsrs';
 import { FormattedCardView, parseMultipleChoice } from '@/components/cards';
@@ -18,22 +19,6 @@ import { compressImage } from '@/lib/imageCompression';
 
 interface StudyPageProps {
   params: Promise<{ deckId: string }>;
-}
-
-// Helper para formatear intervalo relativo de próxima revisión
-function formatInterval(dueIso: string): string {
-  const diffMs = new Date(dueIso).getTime() - Date.now();
-  if (diffMs <= 0) return '< 1m';
-  const diffMinutes = Math.round(diffMs / (1000 * 60));
-  if (diffMinutes < 1) return '< 1m';
-  if (diffMinutes < 60) return `${diffMinutes}m`;
-  const diffHours = Math.round(diffMs / (1000 * 60 * 60));
-  if (diffHours < 24) return `${diffHours}h`;
-  const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
-  if (diffDays < 30) return `${diffDays}d`;
-  const diffMonths = Math.round(diffDays / 30);
-  if (diffMonths < 12) return `${diffMonths}mo`;
-  return `${Math.round(diffDays / 365)}y`;
 }
 
 export default function StudyPage({ params }: StudyPageProps) {
@@ -55,6 +40,9 @@ export default function StudyPage({ params }: StudyPageProps) {
   const [isCustomDaysOpen, setIsCustomDaysOpen] = useState(false);
   const [customDaysInput, setCustomDaysInput] = useState('7');
   const [isApplyingCustomDays, setIsApplyingCustomDays] = useState(false);
+  const [isSubmittingRate, setIsSubmittingRate] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const rateLockRef = useRef(false);
 
   // Estado para la edición y borrado de la tarjeta activa en modo estudio
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -81,6 +69,7 @@ export default function StudyPage({ params }: StudyPageProps) {
 
   // Función unificada para revelar respuesta
   const handleReveal = useCallback(() => {
+    setSaveError(null);
     setIsAnswerRevealed(true);
   }, []);
 
@@ -199,69 +188,99 @@ export default function StudyPage({ params }: StudyPageProps) {
   // Manejador de calificación de la tarjeta con FSRS y guardado en Supabase
   const handleRate = useCallback(
     async (rating: FSRSRating) => {
-      if (!currentCard) return;
+      if (!currentCard || rateLockRef.current || isApplyingCustomDays) return;
 
-      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
+      rateLockRef.current = true;
+      setIsSubmittingRate(true);
+      setSaveError(null);
+
+      try {
+        if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+
+        // En Modo Práctica Libre ("Repasar de nuevo") no se sobrescriben los intervalos FSRS futuros en Supabase
+        const result = isFreePracticeMode
+          ? { updatedCard: currentCard, isAgain: rating === 1 }
+          : await recordReview(currentCard, rating);
+
+        if (!result) {
+          setSaveError(
+            t(
+              'study.save_review_error',
+              'No se pudo guardar tu repaso. Revisa tu conexión e inténtalo de nuevo.'
+            )
+          );
+          return;
+        }
+
+        // Racha diaria: contabilizar el día al calificar con éxito la primera tarjeta de la sesión
+        if (!isFreePracticeMode && !streakSyncedRef.current) {
+          streakSyncedRef.current = true;
+          useStreakStore
+            .getState()
+            .syncDailyStudy(toLocalDateString(new Date()))
+            .then((res) => {
+              if (!res) streakSyncedRef.current = false;
+            });
+        }
+
+        // Registrar en el resumen de la sesión
+        setSessionReviews((prev) => [...prev, { rating, cardId: currentCard.id }]);
+
+        // Si califica Again (1), solo reinsertar en la cola en memoria si hay colchón suficiente (>= 4 tarjetas por delante)
+        // y no se ha reencolado ya en esta misma sesión, evitando bucles inmediatos a los pocos segundos
+        const remainingAhead = queue.length - 1 - currentIndex;
+        const priorRequeues = requeuedCardIds[currentCard.id] || 0;
+        if (result.isAgain && remainingAhead >= 4 && priorRequeues < 1) {
+          setRequeuedCardIds((prev) => ({ ...prev, [currentCard.id]: priorRequeues + 1 }));
+          setQueue((prev) => [...prev, result.updatedCard]);
+        }
+
+        setIsCustomDaysOpen(false);
+
+        // Si califica Again (1), mantener la tarjeta en pantalla y abrir el Tutor Socrático
+        if (rating === 1) {
+          setIsTutorDrawerOpen(true);
+          return;
+        }
+
+        // Avanzar a la siguiente tarjeta para calificaciones exitosas (2, 3 o 4)
+        setIsAnswerRevealed(false);
+        setSelectedOptionForTutor(undefined);
+        setCurrentIndex((prev) => prev + 1);
+      } finally {
+        rateLockRef.current = false;
+        setIsSubmittingRate(false);
       }
-
-      // En Modo Práctica Libre ("Repasar de nuevo") no se sobrescriben los intervalos FSRS futuros en Supabase
-      const result = isFreePracticeMode
-        ? { updatedCard: currentCard, isAgain: rating === 1 }
-        : await recordReview(currentCard, rating);
-
-      // Racha diaria: contabilizar el día al calificar con éxito la primera tarjeta de la sesión
-      if (result && !isFreePracticeMode && !streakSyncedRef.current) {
-        streakSyncedRef.current = true;
-        useStreakStore
-          .getState()
-          .syncDailyStudy(toLocalDateString(new Date()))
-          .then((res) => {
-            if (!res) streakSyncedRef.current = false;
-          });
-      }
-
-      // Registrar en el resumen de la sesión
-      setSessionReviews((prev) => [...prev, { rating, cardId: currentCard.id }]);
-
-      // Si califica Again (1), solo reinsertar en la cola en memoria si hay colchón suficiente (>= 4 tarjetas por delante)
-      // y no se ha reencolado ya en esta misma sesión, evitando bucles inmediatos a los pocos segundos
-      const remainingAhead = queue.length - 1 - currentIndex;
-      const priorRequeues = requeuedCardIds[currentCard.id] || 0;
-      if (result && result.isAgain && remainingAhead >= 4 && priorRequeues < 1) {
-        setRequeuedCardIds((prev) => ({ ...prev, [currentCard.id]: priorRequeues + 1 }));
-        setQueue((prev) => [...prev, result.updatedCard]);
-      }
-
-      setIsCustomDaysOpen(false);
-
-      // Si califica Again (1), mantener la tarjeta en pantalla y abrir el Tutor Socrático
-      if (rating === 1) {
-        setIsTutorDrawerOpen(true);
-        return;
-      }
-
-      // Avanzar a la siguiente tarjeta para calificaciones exitosas (2, 3 o 4)
-      setIsAnswerRevealed(false);
-      setSelectedOptionForTutor(undefined);
-      setCurrentIndex((prev) => prev + 1);
     },
-    [currentCard, currentIndex, isFreePracticeMode, queue.length, recordReview, requeuedCardIds]
+    [currentCard, currentIndex, isApplyingCustomDays, isFreePracticeMode, queue.length, recordReview, requeuedCardIds, t]
   );
 
   // Programar manualmente el próximo repaso a N días vista elegidos por el usuario
   const handleCustomDaysSelect = useCallback(
     async (days: number) => {
-      if (!currentCard || isApplyingCustomDays) return;
+      if (!currentCard || rateLockRef.current || isApplyingCustomDays) return;
       const parsed = Math.round(days);
       if (!Number.isFinite(parsed) || parsed < 1) return;
       const safeDays = Math.max(1, Math.min(36500, parsed));
 
+      rateLockRef.current = true;
       setIsApplyingCustomDays(true);
+      setSaveError(null);
       try {
         if (!isFreePracticeMode) {
           const result = await recordCustomDaysReview(currentCard, safeDays);
-          if (result && !streakSyncedRef.current) {
+          if (!result) {
+            setSaveError(
+              t(
+                'study.save_review_error',
+                'No se pudo guardar tu repaso. Revisa tu conexión e inténtalo de nuevo.'
+              )
+            );
+            return;
+          }
+          if (!streakSyncedRef.current) {
             streakSyncedRef.current = true;
             useStreakStore
               .getState()
@@ -272,20 +291,23 @@ export default function StudyPage({ params }: StudyPageProps) {
           }
         }
 
-        setSessionReviews((prev) => [...prev, { rating: 3, cardId: currentCard.id }]);
+        const sessionRating: FSRSRating = safeDays <= 1 ? 2 : safeDays >= 7 ? 4 : 3;
+        setSessionReviews((prev) => [...prev, { rating: sessionRating, cardId: currentCard.id }]);
         setIsCustomDaysOpen(false);
         setIsAnswerRevealed(false);
         setSelectedOptionForTutor(undefined);
         setCurrentIndex((prev) => prev + 1);
       } finally {
+        rateLockRef.current = false;
         setIsApplyingCustomDays(false);
       }
     },
-    [currentCard, isApplyingCustomDays, isFreePracticeMode, recordCustomDaysReview]
+    [currentCard, isApplyingCustomDays, isFreePracticeMode, recordCustomDaysReview, t]
   );
 
   // Avanzar a la siguiente tarjeta tras la interacción o decisión en el Tutor Socrático
   const handleContinueAfterAgain = useCallback(() => {
+    setSaveError(null);
     setIsTutorDrawerOpen(false);
     setIsCustomDaysOpen(false);
     setSelectedOptionForTutor(undefined);
@@ -995,21 +1017,38 @@ export default function StudyPage({ params }: StudyPageProps) {
           ) : (
             /* FSRS 4 Rating Buttons */
             <div className="space-y-1.5 sm:space-y-2 animate-in fade-in duration-200">
+              {saveError && (
+                <div
+                  role="alert"
+                  className="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-medium flex items-center justify-between gap-2"
+                >
+                  <span>{saveError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSaveError(null)}
+                    className="p-0.5 rounded hover:bg-rose-500/20 shrink-0 cursor-pointer"
+                    aria-label={t('common.close', 'Cerrar')}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
                 {/* 1 = Again (Fallo) */}
                 <button
                   type="button"
+                  disabled={isSubmittingRate || isApplyingCustomDays}
                   onClick={(e) => {
                     (e.currentTarget as HTMLElement)?.blur();
                     handleRate(1);
                   }}
-                  className="p-1 sm:p-2.5 min-h-[52px] sm:min-h-[70px] rounded-xl sm:rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 active:bg-rose-500/30 text-rose-700 dark:text-rose-300 border border-rose-500/30 hover:border-rose-500/50 transition-all duration-150 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 group active:scale-95 shadow-sm cursor-pointer relative"
+                  className="p-1 sm:p-2.5 min-h-[52px] sm:min-h-[70px] rounded-xl sm:rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 active:bg-rose-500/30 text-rose-700 dark:text-rose-300 border border-rose-500/30 hover:border-rose-500/50 transition-all duration-150 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 group active:scale-95 shadow-sm cursor-pointer relative disabled:opacity-50 disabled:pointer-events-none"
                 >
                   <span className="absolute top-1 sm:top-1.5 right-1.5 sm:right-2 hidden sm:block">
                     <kbd className="text-[10px] font-mono opacity-60">1</kbd>
                   </span>
                   <span className="text-[10px] sm:text-xs font-mono font-bold px-1.5 sm:px-2 py-0 sm:py-0.5 rounded-full bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/30">
-                    {nextIntervals ? formatInterval(nextIntervals[1].due) : '10m'}
+                    {nextIntervals ? formatReviewInterval(nextIntervals[1].due) : '10m'}
                   </span>
                   <span className="font-semibold text-[11px] sm:text-xs md:text-sm text-neutral-900 dark:text-white text-center leading-tight">
                     {t('study.rating_again')}
@@ -1019,17 +1058,18 @@ export default function StudyPage({ params }: StudyPageProps) {
                 {/* 2 = Hard (Difícil) */}
                 <button
                   type="button"
+                  disabled={isSubmittingRate || isApplyingCustomDays}
                   onClick={(e) => {
                     (e.currentTarget as HTMLElement)?.blur();
                     handleRate(2);
                   }}
-                  className="p-1 sm:p-2.5 min-h-[52px] sm:min-h-[70px] rounded-xl sm:rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 active:bg-amber-500/30 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:border-amber-500/50 transition-all duration-150 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 group active:scale-95 shadow-sm cursor-pointer relative"
+                  className="p-1 sm:p-2.5 min-h-[52px] sm:min-h-[70px] rounded-xl sm:rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 active:bg-amber-500/30 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:border-amber-500/50 transition-all duration-150 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 group active:scale-95 shadow-sm cursor-pointer relative disabled:opacity-50 disabled:pointer-events-none"
                 >
                   <span className="absolute top-1 sm:top-1.5 right-1.5 sm:right-2 hidden sm:block">
                     <kbd className="text-[10px] font-mono opacity-60">2</kbd>
                   </span>
                   <span className="text-[10px] sm:text-xs font-mono font-bold px-1.5 sm:px-2 py-0 sm:py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                    {nextIntervals ? formatInterval(nextIntervals[2].due) : '3h'}
+                    {nextIntervals ? formatReviewInterval(nextIntervals[2].due) : '3h'}
                   </span>
                   <span className="font-semibold text-[11px] sm:text-xs md:text-sm text-neutral-900 dark:text-white text-center leading-tight">
                     {t('study.rating_hard')}
@@ -1039,17 +1079,18 @@ export default function StudyPage({ params }: StudyPageProps) {
                 {/* 3 = Good (Correcto) */}
                 <button
                   type="button"
+                  disabled={isSubmittingRate || isApplyingCustomDays}
                   onClick={(e) => {
                     (e.currentTarget as HTMLElement)?.blur();
                     handleRate(3);
                   }}
-                  className="p-1 sm:p-2.5 min-h-[52px] sm:min-h-[70px] rounded-xl sm:rounded-2xl bg-emerald-500/10 hover:bg-emerald-500/20 active:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 transition-all duration-150 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 group active:scale-95 shadow-sm cursor-pointer relative"
+                  className="p-1 sm:p-2.5 min-h-[52px] sm:min-h-[70px] rounded-xl sm:rounded-2xl bg-emerald-500/10 hover:bg-emerald-500/20 active:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 transition-all duration-150 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 group active:scale-95 shadow-sm cursor-pointer relative disabled:opacity-50 disabled:pointer-events-none"
                 >
                   <span className="absolute top-1 sm:top-1.5 right-1.5 sm:right-2 hidden sm:block">
                     <kbd className="text-[10px] font-mono opacity-60">3</kbd>
                   </span>
                   <span className="text-[10px] sm:text-xs font-mono font-bold px-1.5 sm:px-2 py-0 sm:py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                    {nextIntervals ? formatInterval(nextIntervals[3].due) : '1d'}
+                    {nextIntervals ? formatReviewInterval(nextIntervals[3].due) : '1d'}
                   </span>
                   <span className="font-semibold text-[11px] sm:text-xs md:text-sm text-neutral-900 dark:text-white text-center leading-tight">
                     {t('study.rating_good')}
@@ -1059,17 +1100,18 @@ export default function StudyPage({ params }: StudyPageProps) {
                 {/* 4 = Easy (Fácil) */}
                 <button
                   type="button"
+                  disabled={isSubmittingRate || isApplyingCustomDays}
                   onClick={(e) => {
                     (e.currentTarget as HTMLElement)?.blur();
                     handleRate(4);
                   }}
-                  className="p-1 sm:p-2.5 min-h-[52px] sm:min-h-[70px] rounded-xl sm:rounded-2xl bg-sky-500/10 hover:bg-sky-500/20 active:bg-sky-500/30 text-sky-700 dark:text-sky-300 border border-sky-500/30 hover:border-sky-500/50 transition-all duration-150 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 group active:scale-95 shadow-sm cursor-pointer relative"
+                  className="p-1 sm:p-2.5 min-h-[52px] sm:min-h-[70px] rounded-xl sm:rounded-2xl bg-sky-500/10 hover:bg-sky-500/20 active:bg-sky-500/30 text-sky-700 dark:text-sky-300 border border-sky-500/30 hover:border-sky-500/50 transition-all duration-150 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 group active:scale-95 shadow-sm cursor-pointer relative disabled:opacity-50 disabled:pointer-events-none"
                 >
                   <span className="absolute top-1 sm:top-1.5 right-1.5 sm:right-2 hidden sm:block">
                     <kbd className="text-[10px] font-mono opacity-60">4</kbd>
                   </span>
                   <span className="text-[10px] sm:text-xs font-mono font-bold px-1.5 sm:px-2 py-0 sm:py-0.5 rounded-full bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30">
-                    {nextIntervals ? formatInterval(nextIntervals[4].due) : '4d'}
+                    {nextIntervals ? formatReviewInterval(nextIntervals[4].due) : '4d'}
                   </span>
                   <span className="font-semibold text-[11px] sm:text-xs md:text-sm text-neutral-900 dark:text-white text-center leading-tight">
                     {t('study.rating_easy')}
@@ -1098,7 +1140,7 @@ export default function StudyPage({ params }: StudyPageProps) {
                       <button
                         key={d}
                         type="button"
-                        disabled={isApplyingCustomDays}
+                        disabled={isSubmittingRate || isApplyingCustomDays}
                         onClick={() => handleCustomDaysSelect(d)}
                         className="px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-white dark:bg-neutral-900 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 text-neutral-800 dark:text-neutral-200 border border-neutral-300 dark:border-neutral-700 transition active:scale-95 cursor-pointer disabled:opacity-50"
                       >
@@ -1120,11 +1162,11 @@ export default function StudyPage({ params }: StudyPageProps) {
                           }
                         }}
                         className="w-16 px-2 py-1 text-xs font-mono text-center rounded-lg bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        placeholder="Días"
+                        placeholder={t('study.custom_days_placeholder', 'Días')}
                       />
                       <button
                         type="button"
-                        disabled={isApplyingCustomDays || !customDaysInput || parseInt(customDaysInput, 10) < 1}
+                        disabled={isSubmittingRate || isApplyingCustomDays || !customDaysInput || parseInt(customDaysInput, 10) < 1}
                         onClick={() => {
                           const val = parseInt(customDaysInput, 10);
                           if (val >= 1) handleCustomDaysSelect(val);

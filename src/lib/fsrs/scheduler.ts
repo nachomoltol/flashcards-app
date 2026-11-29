@@ -129,6 +129,48 @@ export function getFSRSInstance(customParams?: Partial<FSRSParameters>) {
 }
 
 /**
+ * Formatea un vencimiento ISO en una etiqueta corta coherente para los botones de repaso:
+ * - Pasos intradía: `< 1m`, `10m`, `3h`.
+ * - Vencimientos programados en días naturales (por ejemplo anclados a las 04:00 AM de mañana,
+ *   aunque falten 19h): `1d`, `2d`, `1mo`, `1y`.
+ */
+export function formatReviewInterval(dueIso: string, now: Date = new Date()): string {
+  const dueDate = new Date(dueIso);
+  const dueTime = dueDate.getTime();
+  if (Number.isNaN(dueTime)) return '1d';
+
+  const diffMs = dueTime - now.getTime();
+  if (diffMs <= 0) return '< 1m';
+
+  const diffMinutes = Math.round(diffMs / (1000 * 60));
+  if (diffMinutes < 1) return '< 1m';
+  if (diffMinutes < 60) return `${diffMinutes}m`;
+
+  const diffHours = Math.round(diffMs / (1000 * 60 * 60));
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dueDayStart = new Date(
+    dueDate.getFullYear(),
+    dueDate.getMonth(),
+    dueDate.getDate()
+  ).getTime();
+  const calendarDays = Math.round((dueDayStart - todayStart) / (1000 * 60 * 60 * 24));
+
+  if (calendarDays >= 1 && diffHours >= 12) {
+    if (calendarDays < 30) return `${calendarDays}d`;
+    const diffMonths = Math.round(calendarDays / 30);
+    if (diffMonths < 12) return `${diffMonths}mo`;
+    return `${Math.round(calendarDays / 365)}y`;
+  }
+
+  if (diffHours < 24) return `${diffHours}h`;
+  const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
+  if (diffDays < 30) return `${diffDays}d`;
+  const diffMonths = Math.round(diffDays / 30);
+  if (diffMonths < 12) return `${diffMonths}mo`;
+  return `${Math.round(diffDays / 365)}y`;
+}
+
+/**
  * Devuelve el final del día natural en hora local (23:59:59.999) para la fecha dada.
  */
 export function getEndOfLocalDay(now: Date = new Date()): Date {
@@ -316,6 +358,10 @@ function applyShortTermGraduationSafeguards(
   const isNewCard = fsrsCard.state === State.New || fsrsCard.reps === 0;
   const isShortTermState =
     fsrsCard.state === State.Learning || fsrsCard.state === State.Relearning;
+  const userMaxInterval =
+    customParams?.maximum_interval && customParams.maximum_interval > 0
+      ? customParams.maximum_interval
+      : 365;
 
   if (rating === 2) {
     if (isNewCard) {
@@ -327,84 +373,114 @@ function applyShortTermGraduationSafeguards(
     } else if (isShortTermState) {
       // Tarjeta en Learning (1) o Relearning (3) calificada como 'Difícil':
       // graduación segura a 1 día para romper el bucle de 15 minutos de ts-fsrs
-      const due1d = getScheduledDayAnchor(now, 1);
+      const targetHardDays = Math.min(userMaxInterval, 1);
+      const due1d = getScheduledDayAnchor(now, targetHardDays);
       result.card.due = due1d;
       result.card.state = State.Review;
-      result.card.scheduled_days = 1;
-      result.card.stability = Math.max(result.card.stability, 1.0);
+      result.card.scheduled_days = targetHardDays;
+      result.card.stability = Math.min(userMaxInterval, Math.max(result.card.stability, 1.0));
       result.log.due = due1d;
       result.log.state = State.Review;
-      result.log.scheduled_days = 1;
+      result.log.scheduled_days = targetHardDays;
       result.log.stability = result.card.stability;
       return;
     }
   } else if (rating === 3) {
     if (isNewCard) {
       // Tarjeta nueva calificada como 'Good (3)': garantizar mínimo 2 días
-      const minDays = 2;
-      const minStability = 2.3;
+      const minDays = Math.min(userMaxInterval, 2);
+      const minStability = Math.min(userMaxInterval, 2.3);
       if (result.card.stability < minStability) {
         result.card.stability = minStability;
         result.log.stability = minStability;
       }
-      const safeDue = getScheduledDayAnchor(now, Math.max(result.card.scheduled_days || minDays, minDays));
+      const targetNewGoodDays = Math.min(
+        userMaxInterval,
+        Math.max(result.card.scheduled_days || minDays, minDays)
+      );
+      const safeDue = getScheduledDayAnchor(now, targetNewGoodDays);
       result.card.due = safeDue;
       result.card.state = State.Review;
-      result.card.scheduled_days = Math.max(result.card.scheduled_days, minDays);
+      result.card.scheduled_days = targetNewGoodDays;
       result.log.due = safeDue;
       result.log.state = State.Review;
-      result.log.scheduled_days = result.card.scheduled_days;
+      result.log.scheduled_days = targetNewGoodDays;
+      return;
     } else if (isShortTermState) {
-      // Si sale de Learning/Relearning en el mismo día con 'Good' tras un fallo previo,
-      // asegurar estabilidad mínima saludable para no estancarse en 0.24d en días sucesivos
-      const minGoodStability = fsrsCard.state === State.Learning ? 2.0 : 1.5;
+      // Salida gradual desde Learning o Relearning con 'Good':
+      // - Learning (primera sesión tras fallo): 2 días
+      // - Relearning (recuperación tras olvido de tarjeta previa): 1 a 2 días, evitando saltos bruscos
+      const isRelearning = fsrsCard.state === State.Relearning;
+      const minGoodStability = Math.min(userMaxInterval, isRelearning ? 1.5 : 2.0);
       if (result.card.stability < minGoodStability) {
         result.card.stability = minGoodStability;
         result.log.stability = minGoodStability;
       }
-      const minGoodDays = fsrsCard.state === State.Learning ? 2 : 1;
-      const targetGoodDays = Math.max(result.card.scheduled_days || minGoodDays, minGoodDays);
+      const rawDays = Math.round(result.card.scheduled_days || (isRelearning ? 1 : 2));
+      const targetGoodDays = Math.min(
+        userMaxInterval,
+        isRelearning ? Math.max(1, Math.min(2, rawDays)) : Math.max(2, rawDays)
+      );
       const safeDue = getScheduledDayAnchor(now, targetGoodDays);
       result.card.due = safeDue;
       result.card.state = State.Review;
       result.card.scheduled_days = targetGoodDays;
+      result.card.stability = Math.min(userMaxInterval, Math.max(result.card.stability, targetGoodDays));
       result.log.due = safeDue;
       result.log.state = State.Review;
       result.log.scheduled_days = targetGoodDays;
+      result.log.stability = result.card.stability;
+      return;
     }
   } else if (rating === 4 && (isNewCard || isShortTermState)) {
-    // Tarjeta nueva o en aprendizaje calificada como 'Easy (4)': garantizar mínimo 4 días
-    const minEasyDays = 4;
-    const minEasyStability = 4.5;
+    // Tarjeta nueva o en aprendizaje calificada como 'Easy (4)':
+    // en Relearning limita la salida inicial a 3-4 días para mantener una recuperación gradual
+    const isRelearning = fsrsCard.state === State.Relearning;
+    const minEasyDays = Math.min(userMaxInterval, isRelearning ? 3 : 4);
+    const minEasyStability = Math.min(userMaxInterval, isRelearning ? 3.0 : 4.5);
     if (result.card.stability < minEasyStability) {
       result.card.stability = minEasyStability;
       result.log.stability = minEasyStability;
     }
-    const targetEasyDays = Math.max(result.card.scheduled_days || minEasyDays, minEasyDays);
+    const rawDays = Math.round(result.card.scheduled_days || minEasyDays);
+    const targetEasyDays = Math.min(
+      userMaxInterval,
+      isRelearning ? Math.max(3, Math.min(4, rawDays)) : Math.max(4, rawDays)
+    );
     const safeDue = getScheduledDayAnchor(now, targetEasyDays);
     result.card.due = safeDue;
     result.card.state = State.Review;
     result.card.scheduled_days = targetEasyDays;
+    result.card.stability = Math.min(userMaxInterval, Math.max(result.card.stability, targetEasyDays));
     result.log.due = safeDue;
     result.log.state = State.Review;
     result.log.scheduled_days = targetEasyDays;
+    result.log.stability = result.card.stability;
+    return;
   }
 
   // Progresión monotónica saludable para State.Review (rating 2, 3 o 4):
   // - Impide que 'Difícil (2)' reduzca la estabilidad/intervalo por debajo de lo que la tarjeta ya había consolidado.
+  // - Limita el escalado cuando la estabilidad actual es baja (tras un lapso o intervalo corto manual).
   // - Respeta el 'maximum_interval' configurado por el usuario en /settings (por defecto 365 días).
   if (result.card.state === State.Review && rating >= 2) {
     const nextReps = Math.max(1, result.card.reps || 1);
     const prevStability = fsrsCard.state === State.Review ? Math.max(0, Math.round(fsrsCard.stability || 0)) : 0;
-    const userMaxInterval =
-      customParams?.maximum_interval && customParams.maximum_interval > 0
-        ? customParams.maximum_interval
-        : 365;
+    const stabilityBasedTier =
+      prevStability <= 2
+        ? 2
+        : prevStability <= 5
+        ? 3
+        : prevStability < 10
+        ? 4
+        : 5;
+    const effectiveTier =
+      prevStability > 0 ? Math.min(nextReps, stabilityBasedTier) : nextReps;
 
     let minAllowedDays = 1;
     let maxAllowedDays = userMaxInterval;
 
-    if (nextReps <= 1) {
+    if (effectiveTier <= 1) {
       // 1.ª vez graduada: Hard = 1d, Good = 2d, Easy = 4d
       if (rating === 2) {
         minAllowedDays = 1;
@@ -416,7 +492,7 @@ function applyShortTermGraduationSafeguards(
         minAllowedDays = 4;
         maxAllowedDays = 4;
       }
-    } else if (nextReps === 2) {
+    } else if (effectiveTier === 2) {
       if (rating === 2) {
         minAllowedDays = 2;
         maxAllowedDays = Math.max(3, prevStability + 1);
@@ -427,7 +503,7 @@ function applyShortTermGraduationSafeguards(
         minAllowedDays = 5;
         maxAllowedDays = Math.max(8, prevStability + 5);
       }
-    } else if (nextReps === 3) {
+    } else if (effectiveTier === 3) {
       if (rating === 2) {
         minAllowedDays = 3;
         maxAllowedDays = Math.max(6, Math.round(prevStability * 1.3));
@@ -438,7 +514,7 @@ function applyShortTermGraduationSafeguards(
         minAllowedDays = 9;
         maxAllowedDays = Math.max(18, Math.round(prevStability * 3.0));
       }
-    } else if (nextReps === 4) {
+    } else if (effectiveTier === 4) {
       if (rating === 2) {
         minAllowedDays = 5;
         maxAllowedDays = Math.max(10, Math.round(prevStability * 1.35));

@@ -558,7 +558,16 @@
     "remove_image": "Eliminar imagen",
     "image_upload_error": "Error al subir la imagen a Supabase Storage.",
     "invalid_image_type": "Por favor selecciona un archivo de imagen válido (JPG, PNG, WebP o GIF).",
-    "image_too_large": "La imagen no puede superar los 10MB."
+    "image_too_large": "La imagen no puede superar los 10MB.",
+    "custom_days_title": "¿En cuántos días quieres volver a ver esta tarjeta?",
+    "custom_days_apply": "Fijar",
+    "custom_days_btn": "📅 Elegir días...",
+    "custom_days_placeholder": "Días",
+    "free_practice_tooltip": "Repasa todas las tarjetas del mazo sin sobrescribir sus fechas FSRS programadas",
+    "review_again_free_btn": "Práctica libre (sin alterar intervalos)",
+    "free_practice_badge_hint": "Los intervalos FSRS programados están protegidos durante la práctica libre",
+    "free_practice_badge": "Práctica libre",
+    "save_review_error": "No se pudo guardar tu repaso. Revisa tu conexión e inténtalo de nuevo."
   },
   "settings": {
     "title": "Configuración de Algoritmo y Perfil",

@@ -150,13 +150,20 @@ export function renderClozeContent(text: string, isRevealed: boolean) {
         return (
           <span
             key={index}
-            className="inline-flex items-center px-2.5 py-0.5 mx-1 rounded-lg bg-indigo-500/20 text-indigo-300 font-mono font-semibold border border-indigo-500/30 shadow-inner animate-pulse"
+            className="inline-flex items-center px-2.5 py-0.5 mx-1 rounded-lg bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-mono font-semibold border border-indigo-500/30 shadow-inner animate-pulse"
           >
             [...]
           </span>
         );
       }
-      return null;
+      return (
+        <span
+          key={index}
+          className="inline-flex items-center px-2 py-0.5 mx-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono font-semibold border border-emerald-500/30"
+        >
+          [...]
+        </span>
+      );
     }
 
     return <span key={index}>{part}</span>;
@@ -275,7 +282,7 @@ export function FormattedCardView({
   // Reiniciar selección al cambiar de tarjeta o anverso
   useEffect(() => {
     setSelectedOption(null);
-  }, [front]);
+  }, [cardId, front]);
 
   // Normalizar el formato efectivo
   const resolvedFormat: CardFormat =

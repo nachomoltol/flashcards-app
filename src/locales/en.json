@@ -559,7 +559,16 @@
     "remove_image": "Remove image",
     "image_upload_error": "Error uploading image to Supabase Storage.",
     "invalid_image_type": "Please select a valid image file (JPG, PNG, WebP or GIF).",
-    "image_too_large": "Image must not exceed 10MB."
+    "image_too_large": "Image must not exceed 10MB.",
+    "custom_days_title": "In how many days do you want to see this card again?",
+    "custom_days_apply": "Set",
+    "custom_days_btn": "📅 Choose days...",
+    "custom_days_placeholder": "Days",
+    "free_practice_tooltip": "Review all cards without overwriting their scheduled FSRS dates",
+    "review_again_free_btn": "Free practice (without altering intervals)",
+    "free_practice_badge_hint": "Scheduled FSRS intervals are protected during free practice",
+    "free_practice_badge": "Free practice",
+    "save_review_error": "Could not save your review. Please check your connection and try again."
   },
   "settings": {
     "title": "Algorithm & Profile Settings",
