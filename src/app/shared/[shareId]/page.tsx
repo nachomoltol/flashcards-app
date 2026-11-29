@@ -4,8 +4,11 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { Capacitor } from '@capacitor/core';
 import { supabase } from '@/lib/supabase';
 import { getClientDeviceId } from '@/lib/deviceId';
+import { detectPlatform } from '@/lib/platform';
+import { preloadRewardedAd } from '@/lib/admob';
 import { useAuthStore, useLanguageStore } from '@/stores';
 import { importSharedDeck } from '@/app/actions/importSharedDeck';
 import {
@@ -16,7 +19,7 @@ import {
 } from '@/app/actions/sharedDeck';
 import { ShareImportGateCard } from '@/components/decks/ShareImportGateCard';
 import { FormattedCardView } from '@/components/cards/FormattedCardView';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, AlertTriangle, X } from 'lucide-react';
 
 interface SharedDeckPageProps {
   params: Promise<{ shareId: string }>;
@@ -39,7 +42,23 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
 
   useEffect(() => {
     initAuth();
+    if (typeof window !== 'undefined' && (Capacitor.isNativePlatform() || detectPlatform().isNativeApp)) {
+      preloadRewardedAd().catch(() => {});
+    }
   }, [initAuth]);
+
+  useEffect(() => {
+    if (!showImportGate) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowImportGate(false);
+    };
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = 'unset';
+    };
+  }, [showImportGate]);
 
   const loadQuota = useCallback(async () => {
     if (!user?.id) {
@@ -90,7 +109,7 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
     };
   }, [shareId]);
 
-  const handleImport = useCallback(async () => {
+  const handleImport = useCallback(async (skipPreflightGate = false) => {
     if (!deck || isImporting) return;
 
     if (!user?.id) {
@@ -103,6 +122,25 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
       }
       router.push('/login?next=' + encodeURIComponent('/shared/' + shareId + '?autoImport=1'));
       return;
+    }
+
+    // Zero Latency Guard: abrir modal centrado al instante si ya sabemos que requiere vídeo o alcanzó tope
+    if (!skipPreflightGate && quota) {
+      if (!quota.success) {
+        const refreshed = await loadQuota();
+        if (!refreshed || !refreshed.success) {
+          setShowImportGate(true);
+          return;
+        }
+      } else if (!quota.isAdmin) {
+        const needsAdOrLimit =
+          (!quota.isPro && ((quota.importCredits ?? 0) <= 0 || quota.importsCount >= quota.importLimit || quota.deviceImportLimitReached)) ||
+          (quota.isPro && quota.importsCount >= quota.importLimit);
+        if (needsAdOrLimit) {
+          setShowImportGate(true);
+          return;
+        }
+      }
     }
 
     setIsImporting(true);
@@ -156,7 +194,7 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
       setImportError(msg);
       setIsImporting(false);
     }
-  }, [deck, isImporting, user?.id, shareId, router, loadQuota, t]);
+  }, [deck, isImporting, user?.id, shareId, router, quota, loadQuota, t]);
 
   // Auto-importación al regresar autenticado tras login/signup
   useEffect(() => {
@@ -345,7 +383,7 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
             <button
               type="button"
               disabled={isImporting}
-              onClick={handleImport}
+              onClick={() => handleImport()}
               className="w-full inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-2xl font-bold text-sm sm:text-base text-white bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-xl shadow-indigo-600/30 transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               {isImporting ? (
@@ -360,21 +398,6 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
                 </>
               )}
             </button>
-
-            {showImportGate && user && (
-              <ShareImportGateCard
-                action="import"
-                quota={quota}
-                userId={user.id}
-                userEmail={user.email}
-                onQuotaUpdated={(q) => setQuota(q)}
-                onUnlocked={async () => {
-                  setShowImportGate(false);
-                  await handleImport();
-                }}
-                onError={(msg) => setImportError(msg)}
-              />
-            )}
 
             {!user && (
               <p className="text-xs font-medium text-indigo-300">
@@ -457,6 +480,59 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
           )}
         </section>
       </main>
+
+      {/* Modal centrado de desbloqueo/cuota al importar (alineado con ProModal en móvil) */}
+      {showImportGate && user && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pl-[calc(env(safe-area-inset-left,0px)+0.75rem)] pr-[calc(env(safe-area-inset-right,0px)+0.75rem)] bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="shared-import-gate-title"
+        >
+          <div
+            className="fixed inset-0 -z-10"
+            onClick={() => setShowImportGate(false)}
+            aria-hidden="true"
+          />
+          <div className="relative w-full max-w-lg max-h-[min(94dvh,94vh)] overflow-y-auto bg-white dark:bg-neutral-900/95 border border-purple-500/30 rounded-3xl shadow-2xl p-4 sm:p-6 text-neutral-900 dark:text-neutral-100 space-y-4 animate-in zoom-in-95 duration-200">
+            <button
+              type="button"
+              onClick={() => setShowImportGate(false)}
+              aria-label={t('common.close', 'Cerrar')}
+              className="absolute top-3.5 right-3.5 p-2 rounded-xl text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white bg-zinc-100 dark:bg-zinc-800/70 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700/60 transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="space-y-1 pr-8 text-left">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/25 border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-200 text-[10px] sm:text-xs font-extrabold uppercase tracking-wider">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" />
+                <span>{t('shared_page.gate_modal_pill', 'Importar Mazo Compartido')}</span>
+              </div>
+              <h2
+                id="shared-import-gate-title"
+                className="text-base sm:text-lg font-extrabold tracking-tight text-zinc-900 dark:text-white leading-tight"
+              >
+                {t('shared_page.gate_modal_title', '¿Cómo prefieres continuar?')}
+              </h2>
+            </div>
+
+            <ShareImportGateCard
+              action="import"
+              quota={quota}
+              userId={user.id}
+              userEmail={user.email}
+              onQuotaUpdated={(q) => setQuota(q)}
+              onRetryQuota={loadQuota}
+              onUnlocked={async () => {
+                setShowImportGate(false);
+                await handleImport(true);
+              }}
+              onError={(msg) => setImportError(msg)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

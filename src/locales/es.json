@@ -519,9 +519,17 @@
     "watch_to_share": "Ver vídeo corto y compartir enlace",
     "watch_to_import": "Ver vídeo corto e importar mazo",
     "web_mobile_hint": "Los vídeos bonificados solo están disponibles en la App móvil. Puedes desbloquearlo gratis abriendo tu cuenta en iOS/Android y comprobando el crédito aquí:",
-    "check_mobile_credit": "Ya vi el vídeo en el móvil / Comprobar crédito"
+    "check_mobile_credit": "Ya vi el vídeo en el móvil / Comprobar crédito",
+    "migration_required": "Falta actualizar el servicio de compartición en la base de datos. Inténtalo de nuevo en unos minutos o contacta con soporte.",
+    "auth_required": "Inicia sesión de nuevo para comprobar tus comparticiones o importaciones disponibles.",
+    "quota_load_error": "No se pudo comprobar tu límite mensual en este momento. Comprueba tu conexión e inténtalo de nuevo.",
+    "retry_btn": "Reintentar",
+    "reward_processing": "Validando recompensa...",
+    "native_ad_app_required": "Los vídeos bonificados solo se reproducen dentro de la app nativa de iOS o Android."
   },
   "shared_page": {
+    "gate_modal_pill": "IMPORTAR MAZO · PLAN FREE",
+    "gate_modal_title": "Desbloquear importación",
     "not_found_title": "Mazo no disponible",
     "not_found_desc": "El mazo que intentas ver no existe, su enlace ha sido desactivado o su propietario cerró el acceso público.",
     "go_to_decks": "Ir a Mis Mazos",

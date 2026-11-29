@@ -520,9 +520,17 @@
     "watch_to_share": "Watch short video & share link",
     "watch_to_import": "Watch short video & import deck",
     "web_mobile_hint": "Rewarded videos are only available in the Mobile App. You can unlock it for free by signing into your account on iOS/Android and checking your credit here:",
-    "check_mobile_credit": "I watched the video on mobile / Check credit"
+    "check_mobile_credit": "I watched the video on mobile / Check credit",
+    "migration_required": "The sharing service update is pending on the server. Please try again shortly or contact support.",
+    "auth_required": "Please sign in again to check your available shares or imports.",
+    "quota_load_error": "Could not verify your monthly quota right now. Check your connection and try again.",
+    "retry_btn": "Retry",
+    "reward_processing": "Validating reward...",
+    "native_ad_app_required": "Rewarded videos are only available inside the native iOS or Android app."
   },
   "shared_page": {
+    "gate_modal_pill": "IMPORT DECK · FREE PLAN",
+    "gate_modal_title": "Unlock deck import",
     "not_found_title": "Deck unavailable",
     "not_found_desc": "The deck you are trying to view does not exist, its link was disabled, or its owner closed public access.",
     "go_to_decks": "Go to My Decks",

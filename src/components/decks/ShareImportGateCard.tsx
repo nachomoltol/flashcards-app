@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Tv,
+  PlayCircle,
   CreditCard,
   RefreshCw,
   CheckCircle2,
@@ -31,6 +32,7 @@ export interface ShareImportGateCardProps {
   userEmail?: string | null;
   onUnlocked: () => Promise<void> | void;
   onQuotaUpdated?: (quota: ShareImportQuotaStatus) => void;
+  onRetryQuota?: () => Promise<ShareImportQuotaStatus | null> | void;
   onError?: (msg: string) => void;
 }
 
@@ -41,6 +43,7 @@ export function ShareImportGateCard({
   userEmail,
   onUnlocked,
   onQuotaUpdated,
+  onRetryQuota,
   onError,
 }: ShareImportGateCardProps) {
   const { t, language } = useLanguageStore();
@@ -48,7 +51,9 @@ export function ShareImportGateCard({
   const [clientPlatform, setClientPlatform] = useState<PlatformInfo | null>(null);
 
   const [isWatchingAd, setIsWatchingAd] = useState(false);
+  const [adPhase, setAdPhase] = useState<'idle' | 'preparing' | 'claiming'>('idle');
   const [isCheckingBalance, setIsCheckingBalance] = useState(false);
+  const [isRetryingQuota, setIsRetryingQuota] = useState(false);
   const [isSubscribing, setIsSubscribing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
 
@@ -88,6 +93,7 @@ export function ShareImportGateCard({
   const handleWatchRewardedVideo = async () => {
     if (isWatchingAd) return;
     setIsWatchingAd(true);
+    setAdPhase('preparing');
     setFeedback(null);
 
     try {
@@ -106,6 +112,7 @@ export function ShareImportGateCard({
         return;
       }
 
+      setAdPhase('claiming');
       const [{ data: sessionData }, clientDeviceId] = await Promise.all([
         supabase.auth.getSession(),
         getClientDeviceId(),
@@ -152,6 +159,7 @@ export function ShareImportGateCard({
       onError?.(msg);
     } finally {
       setIsWatchingAd(false);
+      setAdPhase('idle');
     }
   };
 
@@ -236,6 +244,43 @@ export function ShareImportGateCard({
       setIsSubscribing(false);
     }
   };
+
+  // Caso 0: Error real de servidor / cuota (nunca simular cupos si no respondió Supabase)
+  if (!quota || !quota.success) {
+    const quotaErrorText =
+      quota?.error === 'MIGRATION_REQUIRED'
+        ? t('share_quota.migration_required', 'Falta aplicar la actualización de cuotas en el servidor.')
+        : quota?.error === 'AUTH_REQUIRED'
+        ? t('share_quota.auth_required', 'Inicia sesión para comprobar tu cuota disponible.')
+        : t('share_quota.quota_load_error', 'No se pudo consultar tu cuota en este momento. Revisa tu conexión e inténtalo de nuevo.');
+
+    return (
+      <div className="p-4 rounded-2xl border border-rose-500/35 bg-rose-500/10 space-y-3 text-left">
+        <div className="flex items-start gap-2.5 text-xs text-rose-800 dark:text-rose-200">
+          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+          <p className="leading-relaxed font-medium">{quotaErrorText}</p>
+        </div>
+        {onRetryQuota && (
+          <button
+            type="button"
+            disabled={isRetryingQuota}
+            onClick={async () => {
+              setIsRetryingQuota(true);
+              try {
+                await onRetryQuota();
+              } finally {
+                setIsRetryingQuota(false);
+              }
+            }}
+            className="w-full py-2 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+          >
+            {isRetryingQuota ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            <span>{t('share_quota.retry_btn', 'Reintentar')}</span>
+          </button>
+        )}
+      </div>
+    );
+  }
 
   // Caso 1: Límite mensual alcanzado (3/3 Free o 10/10 PRO)
   if (isLimitReached) {
@@ -326,16 +371,20 @@ export function ShareImportGateCard({
             type="button"
             disabled={isWatchingAd}
             onClick={handleWatchRewardedVideo}
-            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:to-amber-400 text-neutral-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
+            className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:via-orange-400 hover:to-amber-500 text-neutral-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md shadow-amber-600/20 active:scale-[0.99] transition cursor-pointer disabled:opacity-70 group"
           >
             {isWatchingAd ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>{t('share_quota.loading_video', 'Cargando vídeo bonificado...')}</span>
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>
+                  {adPhase === 'claiming'
+                    ? t('share_quota.reward_processing', '¡Recompensa añadida! Procesando...')
+                    : t('share_quota.loading_video', 'Preparando vídeo bonificado...')}
+                </span>
               </>
             ) : (
               <>
-                <Tv className="w-4 h-4" />
+                <PlayCircle className="w-4 h-4 fill-neutral-950 text-amber-300 group-hover:scale-110 transition-transform shrink-0" />
                 <span>
                   {isShare
                     ? t('share_quota.watch_to_share', 'Ver vídeo corto y compartir enlace')

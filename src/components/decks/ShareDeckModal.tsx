@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useDeckStore, useAuthStore, useLanguageStore, type DeckWithStats } from '@/stores';
 import type { DeckRow } from '@/stores/useDeckStore';
-import { usePlatform } from '@/lib/platform';
+import { usePlatform, detectPlatform } from '@/lib/platform';
 import { supabase } from '@/lib/supabase';
 import { getClientDeviceId } from '@/lib/deviceId';
+import { preloadRewardedAd } from '@/lib/admob';
 import { getShareImportQuotaAction, type ShareImportQuotaStatus } from '@/app/actions/sharedDeck';
 import { ShareImportGateCard } from './ShareImportGateCard';
 import { X, Check, Copy, Link2, ShieldOff, Loader2, AlertCircle } from 'lucide-react';
@@ -71,6 +73,9 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
     setShareId(deck.share_id || null);
     setErrorMsg(null);
     setRevokedNotice(false);
+    if (Capacitor.isNativePlatform() || detectPlatform().isNativeApp) {
+      preloadRewardedAd().catch(() => {});
+    }
     loadQuota();
   }, [isOpen, deck, loadQuota]);
 
@@ -317,6 +322,7 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
             userId={user?.id}
             userEmail={user?.email}
             onQuotaUpdated={(q) => setQuota(q)}
+            onRetryQuota={loadQuota}
             onUnlocked={handleActivateShare}
             onError={(msg) => setErrorMsg(msg)}
           />
