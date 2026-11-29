@@ -475,9 +475,26 @@ export async function generateCardsFromNotesAction(
       };
     }
 
+    // 2. Consultar tarjetas existentes en el mazo antes de llamar a Gemini para evitar repetir conceptos ya cubiertos
+    const { data: existingRows } = await dbClient
+      .from('cards')
+      .select('front, back')
+      .eq('deck_id', deckId);
+
+    const existingCards = existingRows || [];
+    const coveredTopicsList = existingCards
+      .slice(-30)
+      .map((c) => {
+        let topic = (c.front || '').split(/\r?\n/)[0].trim();
+        topic = topic.replace(/^(\d+[\.\)\-:]|\(?[a-dA-D]\))\s*/, '').replace(/^[¿\?]+/, '').replace(/[\?]+$/, '').replace(/\[\.\.\.\]/g, '').replace(/\s+/g, ' ').trim();
+        return topic.length > 60 ? `${topic.slice(0, 57).trim()}...` : topic;
+      })
+      .filter(Boolean);
+    const coveredTopics = Array.from(new Set(coveredTopicsList)).join(', ');
+
     const ai = new GoogleGenAI({ apiKey });
 
-    // 2. Ordenar secuencialmente las imágenes y construir inlineData
+    // 3. Ordenar secuencialmente las imágenes y construir inlineData
     const sortedImages = [...images].sort((a, b) => a.order - b.order);
     const inlineImageParts = sortedImages.map((img) => ({
       inlineData: {
@@ -493,7 +510,7 @@ export async function generateCardsFromNotesAction(
     const distractorDirective = !isDocenteMode ? `\n\n${DISTRACTOR_VEROSIMILITUDE_DIRECTIVE}\n` : '';
     const practicalDirective = isPracticalMode ? `\n\n${PRACTICAL_MODE_DIRECTIVE}\n` : '';
 
-    // 3. Prompt pedagógico especializado para OCR de caligrafía
+    // 4. Prompt pedagógico especializado para OCR de caligrafía
     const systemPromptText = `ERES UN PROFESOR UNIVERSITARIO Y ANALISTA CALIGRÁFICO MULTIMODAL ESPECIALIZADO EN EXTRACCIÓN DIDÁCTICA DE APUNTES MANUSCRITOS.
 Has recibido ${sortedImages.length} foto(s) consecutiva(s) de apuntes manuscritos (cuadernos, esquemas conceptuales, pizarras o fichas de estudio).
 
@@ -517,7 +534,7 @@ ${buildUniversalTablesDirective(false)}
 
 5. AUTO-AUDITORÍA LÓGICA (ZERO-MISMATCH):
 ${ZERO_MISMATCH_DIRECTIVE}
-
+${coveredTopics ? `\n6. CONCEPTOS YA CUBIERTOS EN ESTE MAZO (NO REPETIR LO BÁSICO):\nYa existen tarjetas en este mazo sobre: ${coveredTopics}.\nExtrae conceptos, detalles, ejemplos o matices NUEVOS presentes en estas fotos sin duplicar preguntas ya cubiertas.\n` : ''}
 ${effectiveInstruction ? `INSTRUCCIÓN ESPECÍFICA DEL ESTUDIANTE:\n"${effectiveInstruction}"\n` : ''}
 
 IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
@@ -527,7 +544,7 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
       { text: systemPromptText },
     ];
 
-    // 4. Inferencia con Gemini 3.1 Flash-Lite
+    // 5. Inferencia con Gemini 3.1 Flash-Lite
     const response = await ai.models.generateContent({
       model: GEMINI_MODEL,
       contents,
@@ -559,14 +576,7 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
       };
     }
 
-    // 5. Deduplicación con tarjetas existentes en el mazo
-    const { data: existingRows } = await dbClient
-      .from('cards')
-      .select('front, back')
-      .eq('deck_id', deckId);
-
-    const existingCards = existingRows || [];
-
+    // 6. Deduplicación con tarjetas existentes en el mazo
     const { uniqueCards } = await deduplicateCandidateCards({
       candidateCards,
       existingCards,

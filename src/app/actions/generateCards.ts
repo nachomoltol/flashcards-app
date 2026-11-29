@@ -1772,7 +1772,7 @@ export async function generateCardsAction(
       const prompt1 = `Eres un pedagogo experto en ciencias cognitivas y diseño de flashcards para el algoritmo de repetición espaciada FSRS.
 ${dir1}
 
-ENFOQUE DE PARTICIÓN CONCURRENTE (LOTE 1/2): Concéntrate en la DEFINICIÓN, ETIOLOGÍA, MECANISMOS FISIOPATOLÓGICOS Y CONCEPTOS FUNDAMENTALES sobre el tema: "${cleanTopic}".
+ENFOQUE DE PARTICIÓN CONCURRENTE (LOTE 1/2): Concéntrate en las DEFINICIONES, FUNDAMENTOS TEÓRICOS, ESTRUCTURAS, PRINCIPIOS Y MECANISMOS DE FUNCIONAMIENTO sobre el tema: "${cleanTopic}".
 
 ${RIGOR_WARNING_DIRECTIVE}
 
@@ -1788,7 +1788,7 @@ ${languageDirective}`;
       const prompt2 = `Eres un pedagogo experto en ciencias cognitivas y diseño de flashcards para el algoritmo de repetición espaciada FSRS.
 ${dir2}
 
-ENFOQUE DE PARTICIÓN CONCURRENTE (LOTE 2/2): Concéntrate en el DIAGNÓSTICO, TRATAMIENTO, CRITERIOS CLÍNICOS, CASOS ESPECIALES Y EXCEPCIONES sobre el tema: "${cleanTopic}".
+ENFOQUE DE PARTICIÓN CONCURRENTE (LOTE 2/2): Concéntrate en las CLASIFICACIONES, APLICACIONES PRÁCTICAS, COMPARACIONES, LÍMITES, EXCEPCIONES Y CASOS ESPECIALES sobre el tema: "${cleanTopic}".
 
 ${RIGOR_WARNING_DIRECTIVE}
 

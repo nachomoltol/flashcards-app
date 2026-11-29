@@ -54,6 +54,7 @@ function CombinedStudyContent() {
   const [isCustomDaysOpen, setIsCustomDaysOpen] = useState(false);
   const [customDaysInput, setCustomDaysInput] = useState('7');
   const [isApplyingCustomDays, setIsApplyingCustomDays] = useState(false);
+  const [isLoadingFreePractice, setIsLoadingFreePractice] = useState(false);
   const [isSubmittingRate, setIsSubmittingRate] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const rateLockRef = useRef(false);
@@ -738,21 +739,37 @@ function CombinedStudyContent() {
         {/* Acciones */}
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
           <button
-            onClick={() => {
-              setIsFreePracticeMode(true);
-              setRequeuedCardIds({});
-              setIsCustomDaysOpen(false);
-              setQueue(allCards);
-              setCurrentIndex(0);
-              setIsAnswerRevealed(false);
-              setIsTutorDrawerOpen(false);
-              setSelectedOptionForTutor(undefined);
-              setSessionReviews([]);
+            type="button"
+            disabled={isLoadingFreePractice}
+            onClick={async () => {
+              if (isLoadingFreePractice) return;
+              setIsLoadingFreePractice(true);
+              try {
+                const fullDeckCards = await fetchCardsByDecks(deckIds, false);
+                const cardsToPractice = fullDeckCards.length > 0 ? fullDeckCards : allCards;
+                if (cardsToPractice.length === 0) return;
+                setSaveError(null);
+                setIsFreePracticeMode(true);
+                setRequeuedCardIds({});
+                setIsCustomDaysOpen(false);
+                setQueue(cardsToPractice);
+                setCurrentIndex(0);
+                setIsAnswerRevealed(false);
+                setIsTutorDrawerOpen(false);
+                setSelectedOptionForTutor(undefined);
+                setSessionReviews([]);
+              } finally {
+                setIsLoadingFreePractice(false);
+              }
             }}
             title={t('study.free_practice_tooltip', 'Repasa todas las tarjetas seleccionadas sin sobrescribir sus fechas FSRS programadas')}
-            className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-neutral-300 dark:bg-neutral-800 dark:hover:bg-neutral-700 dark:text-white font-medium text-sm border dark:border-neutral-700 transition inline-flex items-center justify-center gap-2"
+            className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-neutral-300 dark:bg-neutral-800 dark:hover:bg-neutral-700 dark:text-white font-medium text-sm border dark:border-neutral-700 transition inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           >
-            <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+            {isLoadingFreePractice ? (
+              <Loader2 className="w-4 h-4 text-emerald-500 animate-spin shrink-0" />
+            ) : (
+              <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+            )}
             <span>{t('study.review_again_free_btn', 'Práctica libre (sin alterar intervalos)')}</span>
           </button>
           <Link
