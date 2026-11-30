@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import type { Database } from '@/types/database';
 import { isCardDueForStudy } from '@/lib/fsrs';
 import { ensureQuickGuideDeck } from '@/lib/onboarding/seedGuideDeck';
+import { getValidClientSession } from '@/lib/supabase/clientSession';
 import { getClientDeviceId } from '@/lib/deviceId';
 import {
   activateDeckShareAction,
@@ -425,12 +426,11 @@ export const useDeckStore = create<DeckState>((set, get) => ({
 
   activateShareDeck: async (deckId: string) => {
     try {
-      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
-        supabase.auth.getSession(),
+      const [{ accessToken }, clientDeviceId] = await Promise.all([
+        getValidClientSession(),
         getClientDeviceId(),
       ]);
-      const token = sessionData?.session?.access_token;
-      const result = await activateDeckShareAction(deckId, token, clientDeviceId);
+      const result = await activateDeckShareAction(deckId, accessToken, clientDeviceId);
 
       if (result.success && result.shareId) {
         set((state) => ({
@@ -455,9 +455,8 @@ export const useDeckStore = create<DeckState>((set, get) => ({
 
   revokeShareDeck: async (deckId: string) => {
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData?.session?.access_token;
-      const result = await revokeDeckShareAction(deckId, token);
+      const { accessToken } = await getValidClientSession();
+      const result = await revokeDeckShareAction(deckId, accessToken);
 
       if (result.success) {
         set((state) => ({

@@ -12,11 +12,14 @@ import {
   Crown,
   Download,
   ChevronRight,
+  Copy,
+  Check,
+  LogIn,
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { useLanguageStore } from '@/stores';
 import { detectPlatform, type PlatformInfo } from '@/lib/platform';
-import { supabase } from '@/lib/supabase';
+import { getValidClientSession } from '@/lib/supabase/clientSession';
 import { getClientDeviceId } from '@/lib/deviceId';
 import { showAdMobRewardedAd, preloadRewardedAd } from '@/lib/admob';
 import {
@@ -30,9 +33,12 @@ export interface ShareImportGateCardProps {
   quota: ShareImportQuotaStatus | null;
   userId?: string | null;
   userEmail?: string | null;
+  shareCode?: string | null;
   onUnlocked: () => Promise<void> | void;
   onQuotaUpdated?: (quota: ShareImportQuotaStatus) => void;
   onRetryQuota?: () => Promise<ShareImportQuotaStatus | null> | void;
+  onAlreadyCompletedCheck?: () => Promise<boolean>;
+  onAuthRequired?: () => void;
   onError?: (msg: string) => void;
 }
 
@@ -41,9 +47,12 @@ export function ShareImportGateCard({
   quota,
   userId,
   userEmail,
+  shareCode,
   onUnlocked,
   onQuotaUpdated,
   onRetryQuota,
+  onAlreadyCompletedCheck,
+  onAuthRequired,
   onError,
 }: ShareImportGateCardProps) {
   const { t, language } = useLanguageStore();
@@ -55,6 +64,7 @@ export function ShareImportGateCard({
   const [isCheckingBalance, setIsCheckingBalance] = useState(false);
   const [isRetryingQuota, setIsRetryingQuota] = useState(false);
   const [isSubscribing, setIsSubscribing] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
@@ -113,11 +123,10 @@ export function ShareImportGateCard({
       }
 
       setAdPhase('claiming');
-      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
-        supabase.auth.getSession(),
+      const [{ accessToken: token }, clientDeviceId] = await Promise.all([
+        getValidClientSession(),
         getClientDeviceId(),
       ]);
-      const token = sessionData?.session?.access_token;
       const claim = await claimShareImportAdCreditAction(
         action,
         token,
@@ -129,6 +138,10 @@ export function ShareImportGateCard({
       );
 
       if (!claim.success) {
+        if (claim.error === 'AUTH_REQUIRED' && onAuthRequired) {
+          onAuthRequired();
+          return;
+        }
         const msg =
           claim.message ||
           t(
@@ -169,14 +182,32 @@ export function ShareImportGateCard({
     setFeedback(null);
 
     try {
-      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
-        supabase.auth.getSession(),
+      // 1. Si la acción ya se completó desde el móvil (ej. el enlace público del mazo ya fue activado), revelarlo al instante
+      if (onAlreadyCompletedCheck) {
+        const alreadyDone = await onAlreadyCompletedCheck();
+        if (alreadyDone) {
+          setFeedback({
+            type: 'success',
+            message: isEn
+              ? 'Active share link synced from your mobile!'
+              : '¡Enlace compartido detectado y sincronizado desde tu móvil!',
+          });
+          return;
+        }
+      }
+
+      // 2. Comprobar saldo/crédito fresco en la nube
+      const [{ accessToken: token }, clientDeviceId] = await Promise.all([
+        getValidClientSession(),
         getClientDeviceId(),
       ]);
-      const token = sessionData?.session?.access_token;
       const fresh = await getShareImportQuotaAction(token, clientDeviceId);
 
       if (!fresh.success) {
+        if (fresh.error === 'AUTH_REQUIRED' && onAuthRequired) {
+          onAuthRequired();
+          return;
+        }
         setFeedback({
           type: 'error',
           message: isEn ? 'Could not verify your quota right now.' : 'No se pudo comprobar tu saldo en este momento.',
@@ -201,13 +232,28 @@ export function ShareImportGateCard({
       } else {
         setFeedback({
           type: 'info',
-          message: isEn
-            ? 'No video credit detected yet. Watch the short video in the Flashmente mobile app with this account and try again.'
-            : 'Aún no detectamos tu crédito de vídeo. Mira el vídeo corto en la app móvil de Flashmente con esta cuenta y pulsa de nuevo.',
+          message: isShare
+            ? isEn
+              ? 'No share credit or active link detected yet. Open this deck in the Flashmente mobile app with this account, tap Share and watch the short video, then tap here again.'
+              : 'Aún no detectamos tu crédito ni enlace activo. Abre este mazo en la app móvil de Flashmente con esta cuenta, pulsa Compartir para ver el vídeo corto y vuelve a pulsar aquí.'
+            : isEn
+            ? 'No video credit detected yet. Open the Flashmente mobile app with this account, go to Create → Import shared deck and paste the code to watch the short video.'
+            : 'Aún no detectamos tu crédito de vídeo. Abre la app móvil de Flashmente con esta cuenta, pulsa Crear → Importar mazo compartido y pega el código para ver el vídeo corto.',
         });
       }
     } finally {
       setIsCheckingBalance(false);
+    }
+  };
+
+  const handleCopyShareCode = async () => {
+    if (!shareCode) return;
+    try {
+      await navigator.clipboard.writeText(shareCode);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      // Ignorar si clipboard no está disponible
     }
   };
 
@@ -247,10 +293,11 @@ export function ShareImportGateCard({
 
   // Caso 0: Error real de servidor / cuota (nunca simular cupos si no respondió Supabase)
   if (!quota || !quota.success) {
+    const isAuthError = quota?.error === 'AUTH_REQUIRED';
     const quotaErrorText =
       quota?.error === 'MIGRATION_REQUIRED'
         ? t('share_quota.migration_required', 'Falta aplicar la actualización de cuotas en el servidor.')
-        : quota?.error === 'AUTH_REQUIRED'
+        : isAuthError
         ? t('share_quota.auth_required', 'Inicia sesión para comprobar tu cuota disponible.')
         : t('share_quota.quota_load_error', 'No se pudo consultar tu cuota en este momento. Revisa tu conexión e inténtalo de nuevo.');
 
@@ -260,23 +307,34 @@ export function ShareImportGateCard({
           <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
           <p className="leading-relaxed font-medium">{quotaErrorText}</p>
         </div>
-        {onRetryQuota && (
+        {isAuthError && onAuthRequired ? (
           <button
             type="button"
-            disabled={isRetryingQuota}
-            onClick={async () => {
-              setIsRetryingQuota(true);
-              try {
-                await onRetryQuota();
-              } finally {
-                setIsRetryingQuota(false);
-              }
-            }}
-            className="w-full py-2 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+            onClick={onAuthRequired}
+            className="w-full py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
-            {isRetryingQuota ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            <span>{t('share_quota.retry_btn', 'Reintentar')}</span>
+            <LogIn className="w-3.5 h-3.5" />
+            <span>{t('share_quota.sign_in_btn', isEn ? 'Sign in' : 'Iniciar sesión')}</span>
           </button>
+        ) : (
+          onRetryQuota && (
+            <button
+              type="button"
+              disabled={isRetryingQuota}
+              onClick={async () => {
+                setIsRetryingQuota(true);
+                try {
+                  await onRetryQuota();
+                } finally {
+                  setIsRetryingQuota(false);
+                }
+              }}
+              className="w-full py-2 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+            >
+              {isRetryingQuota ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              <span>{t('share_quota.retry_btn', 'Reintentar')}</span>
+            </button>
+          )
         )}
       </div>
     );
@@ -417,13 +475,75 @@ export function ShareImportGateCard({
           </button>
 
           {/* Opción 2 Web: Desbloquear gratis viendo el vídeo desde la App móvil */}
-          <div className="p-3 rounded-xl bg-white/80 dark:bg-neutral-950/70 border border-neutral-200 dark:border-neutral-800 space-y-2">
+          <div className="p-3 rounded-xl bg-white/80 dark:bg-neutral-950/70 border border-neutral-200 dark:border-neutral-800 space-y-2.5">
             <p className="text-[11px] font-semibold text-neutral-800 dark:text-neutral-200">
-              {t(
-                'share_quota.web_mobile_hint',
-                'Los vídeos bonificados solo están disponibles en la App móvil. Puedes desbloquearlo gratis abriendo tu cuenta en iOS/Android y comprobando el crédito aquí:'
-              )}
+              {isShare
+                ? t(
+                    'share_quota.web_mobile_share_hint',
+                    'Los vídeos bonificados solo se reproducen en la App móvil (iOS/Android). Para desbloquearlo gratis:'
+                  )
+                : t(
+                    'share_quota.web_mobile_import_hint',
+                    'Los vídeos bonificados solo se reproducen en la App móvil (iOS/Android). Para importarlo gratis:'
+                  )}
             </p>
+
+            <ol className="space-y-1 text-[11px] text-neutral-700 dark:text-neutral-300 leading-snug list-decimal list-inside">
+              <li>
+                {isEn ? 'Open the Flashmente app on iOS/Android with ' : 'Abre la app de Flashmente en iOS/Android con '}
+                <strong className="font-semibold text-neutral-900 dark:text-white">
+                  {userEmail || (isEn ? 'this account' : 'esta cuenta')}
+                </strong>.
+              </li>
+              {isShare ? (
+                <li>
+                  {isEn
+                    ? 'Open this deck, tap Share and watch the short video.'
+                    : 'Abre este mazo, pulsa Compartir y mira el vídeo corto.'}
+                </li>
+              ) : (
+                <li>
+                  {isEn
+                    ? 'Tap Create → Import shared deck and paste the link or code below to watch the short video.'
+                    : 'Pulsa Crear → Importar mazo compartido y pega el enlace o código de abajo para ver el vídeo corto.'}
+                </li>
+              )}
+              <li>
+                {isShare
+                  ? isEn
+                    ? 'Come back here and tap the button below to copy your share link.'
+                    : 'Vuelve aquí y pulsa el botón inferior para ver y copiar el enlace al instante.'
+                  : isEn
+                  ? 'Your deck will import right inside the app (or tap below if you already earned a credit).'
+                  : 'El mazo se importará directamente en tu cuenta (o pulsa abajo si ya generaste tu crédito).'}
+              </li>
+            </ol>
+
+            {!isShare && shareCode && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800">
+                <div className="min-w-0">
+                  <span className="block text-[10px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                    {t('share_quota.deck_code_label', isEn ? 'Deck code' : 'Código del mazo')}
+                  </span>
+                  <code className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400 select-all">
+                    {shareCode}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyShareCode}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition shrink-0 cursor-pointer"
+                >
+                  {copiedCode ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  <span>
+                    {copiedCode
+                      ? t('share_modal.copied', isEn ? 'Copied' : 'Copiado')
+                      : t('share_modal.copy', isEn ? 'Copy' : 'Copiar')}
+                  </span>
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2">
               <a
                 href="https://apps.apple.com/app/flashmente/id6831512051"

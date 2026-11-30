@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { Capacitor } from '@capacitor/core';
 import { useDeckStore, useAuthStore, useLanguageStore, type DeckWithStats } from '@/stores';
 import type { DeckRow } from '@/stores/useDeckStore';
 import { usePlatform, detectPlatform } from '@/lib/platform';
 import { supabase } from '@/lib/supabase';
+import { getValidClientSession } from '@/lib/supabase/clientSession';
 import { getClientDeviceId } from '@/lib/deviceId';
 import { preloadRewardedAd } from '@/lib/admob';
 import { getShareImportQuotaAction, type ShareImportQuotaStatus } from '@/app/actions/sharedDeck';
@@ -19,6 +21,7 @@ interface ShareDeckModalProps {
 }
 
 export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
+  const router = useRouter();
   const { activateShareDeck, revokeShareDeck } = useDeckStore();
   const { user } = useAuthStore();
   const { t, language } = useLanguageStore();
@@ -42,14 +45,48 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
     }
   }, []);
 
+  const syncDeckShareState = useCallback(async (): Promise<boolean> => {
+    if (!deck?.id) return false;
+    try {
+      const { data, error } = await supabase
+        .from('decks')
+        .select('is_public, share_id')
+        .eq('id', deck.id)
+        .maybeSingle();
+
+      if (error || !data) return false;
+
+      if (data.is_public && data.share_id) {
+        const cleanShareId = data.share_id.trim();
+        setIsPublic(true);
+        setShareId(cleanShareId);
+        setErrorMsg(null);
+        setRevokedNotice(false);
+        useDeckStore.setState((state) => ({
+          decks: state.decks.map((d) =>
+            d.id === deck.id ? { ...d, is_public: true, share_id: cleanShareId } : d
+          ),
+          currentDeck:
+            state.currentDeck?.id === deck.id
+              ? { ...state.currentDeck, is_public: true, share_id: cleanShareId }
+              : state.currentDeck,
+        }));
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }, [deck?.id]);
+
   const loadQuota = useCallback(async () => {
     setIsLoadingQuota(true);
     try {
-      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
-        supabase.auth.getSession(),
+      const [{ accessToken }, clientDeviceId] = await Promise.all([
+        getValidClientSession(),
         getClientDeviceId(),
       ]);
-      const q = await getShareImportQuotaAction(sessionData?.session?.access_token, clientDeviceId);
+      const q = await getShareImportQuotaAction(accessToken, clientDeviceId);
       setQuota(q);
       return q;
     } catch {
@@ -76,8 +113,9 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
     if (Capacitor.isNativePlatform() || detectPlatform().isNativeApp) {
       preloadRewardedAd().catch(() => {});
     }
+    syncDeckShareState();
     loadQuota();
-  }, [isOpen, deck, loadQuota]);
+  }, [isOpen, deck, loadQuota, syncDeckShareState]);
 
   if (!isOpen || !deck) return null;
 
@@ -323,6 +361,17 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
             userEmail={user?.email}
             onQuotaUpdated={(q) => setQuota(q)}
             onRetryQuota={loadQuota}
+            onAlreadyCompletedCheck={async () => {
+              const alreadyPublic = await syncDeckShareState();
+              if (alreadyPublic) {
+                await loadQuota();
+              }
+              return alreadyPublic;
+            }}
+            onAuthRequired={() => {
+              onClose();
+              router.push('/login');
+            }}
             onUnlocked={handleActivateShare}
             onError={(msg) => setErrorMsg(msg)}
           />

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Capacitor } from '@capacitor/core';
 import { supabase } from '@/lib/supabase';
+import { getValidClientSession } from '@/lib/supabase/clientSession';
 import { getClientDeviceId } from '@/lib/deviceId';
 import { detectPlatform } from '@/lib/platform';
 import { preloadRewardedAd } from '@/lib/admob';
@@ -28,7 +29,7 @@ interface SharedDeckPageProps {
 export default function SharedDeckPage({ params }: SharedDeckPageProps) {
   const { shareId } = use(params);
   const router = useRouter();
-  const { user, initialize: initAuth } = useAuthStore();
+  const { user, isLoading: isAuthLoading, initialize: initAuth, setSession } = useAuthStore();
   const { t } = useLanguageStore();
 
   const [deck, setDeck] = useState<SharedDeckPreviewData | null>(null);
@@ -60,23 +61,70 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
     };
   }, [showImportGate]);
 
+  const redirectToLogin = useCallback(() => {
+    setShowImportGate(false);
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.setItem('pending_import_share_id', shareId);
+      } catch {
+        // Ignorar si sessionStorage no está disponible
+      }
+    }
+    router.push('/login?next=' + encodeURIComponent('/shared/' + shareId + '?autoImport=1'));
+  }, [router, shareId]);
+
   const loadQuota = useCallback(async () => {
     if (!user?.id) {
       setQuota(null);
       return null;
     }
     try {
-      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
-        supabase.auth.getSession(),
+      const [{ accessToken, session }, clientDeviceId] = await Promise.all([
+        getValidClientSession(),
         getClientDeviceId(),
       ]);
-      const q = await getShareImportQuotaAction(sessionData?.session?.access_token, clientDeviceId);
+
+      if (!accessToken || !session) {
+        try {
+          await supabase.auth.signOut({ scope: 'local' });
+        } catch {}
+        setSession(null);
+        setQuota(null);
+        return {
+          success: false,
+          tier: 'free' as const,
+          isPro: false,
+          isAdmin: false,
+          shareLimit: 3,
+          importLimit: 3,
+          sharesCount: 0,
+          shareCredits: 0,
+          importsCount: 0,
+          importCredits: 0,
+          remainingShares: 3,
+          remainingImports: 3,
+          deviceShareLimitReached: false,
+          deviceImportLimitReached: false,
+          error: 'AUTH_REQUIRED',
+        };
+      }
+
+      const q = await getShareImportQuotaAction(accessToken, clientDeviceId);
+      if (!q.success && q.error === 'AUTH_REQUIRED') {
+        try {
+          await supabase.auth.signOut({ scope: 'local' });
+        } catch {}
+        setSession(null);
+        setQuota(null);
+        return q;
+      }
+
       setQuota(q);
       return q;
     } catch {
       return null;
     }
-  }, [user?.id]);
+  }, [user?.id, setSession]);
 
   useEffect(() => {
     loadQuota();
@@ -112,30 +160,46 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
   const handleImport = useCallback(async (skipPreflightGate = false) => {
     if (!deck || isImporting) return;
 
-    if (!user?.id) {
-      if (typeof window !== 'undefined') {
+    const { accessToken: validToken, user: validUser, session: validSession } = await getValidClientSession();
+    if (!validUser?.id || !validToken) {
+      if (user?.id) {
         try {
-          sessionStorage.setItem('pending_import_share_id', shareId);
-        } catch {
-          // Ignorar si sessionStorage no está disponible
-        }
+          await supabase.auth.signOut({ scope: 'local' });
+        } catch {}
+        setSession(null);
       }
-      router.push('/login?next=' + encodeURIComponent('/shared/' + shareId + '?autoImport=1'));
+      setQuota(null);
+      redirectToLogin();
       return;
     }
 
-    // Zero Latency Guard: abrir modal centrado al instante si ya sabemos que requiere vídeo o alcanzó tope
-    if (!skipPreflightGate && quota) {
-      if (!quota.success) {
-        const refreshed = await loadQuota();
-        if (!refreshed || !refreshed.success) {
-          setShowImportGate(true);
+    if (!user?.id && validSession) {
+      setSession(validSession);
+    }
+
+    // Zero Latency Guard: verificar cuota antes de importar, pero NUNCA abrir el modal por AUTH_REQUIRED
+    if (!skipPreflightGate) {
+      let effectiveQuota = quota;
+      if (!effectiveQuota || !effectiveQuota.success) {
+        effectiveQuota = await loadQuota();
+      }
+
+      if (effectiveQuota && !effectiveQuota.success) {
+        if (effectiveQuota.error === 'AUTH_REQUIRED') {
+          redirectToLogin();
           return;
         }
-      } else if (!quota.isAdmin) {
+        setShowImportGate(true);
+        return;
+      }
+
+      if (effectiveQuota && effectiveQuota.success && !effectiveQuota.isAdmin) {
         const needsAdOrLimit =
-          (!quota.isPro && ((quota.importCredits ?? 0) <= 0 || quota.importsCount >= quota.importLimit || quota.deviceImportLimitReached)) ||
-          (quota.isPro && quota.importsCount >= quota.importLimit);
+          (!effectiveQuota.isPro &&
+            ((effectiveQuota.importCredits ?? 0) <= 0 ||
+              effectiveQuota.importsCount >= effectiveQuota.importLimit ||
+              effectiveQuota.deviceImportLimitReached)) ||
+          (effectiveQuota.isPro && effectiveQuota.importsCount >= effectiveQuota.importLimit);
         if (needsAdOrLimit) {
           setShowImportGate(true);
           return;
@@ -147,21 +211,18 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
     setImportError(null);
 
     try {
-      const [{ data: sessionData }, clientDeviceId] = await Promise.all([
-        supabase.auth.getSession(),
-        getClientDeviceId(),
-      ]);
-      const accessToken = sessionData?.session?.access_token;
-      const result = await importSharedDeck(shareId, accessToken, clientDeviceId);
+      const clientDeviceId = await getClientDeviceId();
+      const result = await importSharedDeck(shareId, validToken, clientDeviceId);
 
       if (!result.success || !result.newDeckId) {
         if (result.error === 'AUTH_REQUIRED') {
-          if (typeof window !== 'undefined') {
-            try {
-              sessionStorage.setItem('pending_import_share_id', shareId);
-            } catch {}
-          }
-          router.push('/login?next=' + encodeURIComponent('/shared/' + shareId + '?autoImport=1'));
+          try {
+            await supabase.auth.signOut({ scope: 'local' });
+          } catch {}
+          setSession(null);
+          setQuota(null);
+          setIsImporting(false);
+          redirectToLogin();
           return;
         }
 
@@ -194,11 +255,11 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
       setImportError(msg);
       setIsImporting(false);
     }
-  }, [deck, isImporting, user?.id, shareId, router, quota, loadQuota, t]);
+  }, [deck, isImporting, user?.id, shareId, router, quota, loadQuota, redirectToLogin, setSession, t]);
 
   // Auto-importación al regresar autenticado tras login/signup
   useEffect(() => {
-    if (!deck || !user?.id || isImporting || autoImportTriggeredRef.current) return;
+    if (isAuthLoading || !deck || !user?.id || isImporting || autoImportTriggeredRef.current) return;
     if (typeof window === 'undefined') return;
 
     const searchParams = new URLSearchParams(window.location.search);
@@ -218,7 +279,7 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
       } catch {}
       handleImport();
     }
-  }, [deck, user?.id, isImporting, shareId, handleImport]);
+  }, [isAuthLoading, deck, user?.id, isImporting, shareId, handleImport]);
 
   if (isLoading) {
     return (
@@ -522,8 +583,10 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
               quota={quota}
               userId={user.id}
               userEmail={user.email}
+              shareCode={shareId}
               onQuotaUpdated={(q) => setQuota(q)}
               onRetryQuota={loadQuota}
+              onAuthRequired={redirectToLogin}
               onUnlocked={async () => {
                 setShowImportGate(false);
                 await handleImport(true);

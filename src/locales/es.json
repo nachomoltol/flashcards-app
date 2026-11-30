@@ -91,6 +91,11 @@
     "new_deck_desc": "Tarjetas y repaso espaciado",
     "new_visual_atlas": "Nuevo Atlas Visual",
     "new_visual_atlas_desc": "Oclusión de imágenes y diagramas interactivos",
+    "import_shared_deck": "Importar mazo compartido",
+    "import_shared_deck_desc": "Pega un enlace o código",
+    "import_shared_label": "Enlace compartido o código del mazo",
+    "import_shared_open": "Abrir mazo compartido",
+    "import_shared_invalid": "Pega un enlace compartido válido (flashmente.com/shared/...) o el código del mazo.",
     "atlas_under_construction": "Modo Visual en construcción...",
     "location": "Ubicación:",
     "home": "Inicio",
@@ -525,7 +530,11 @@
     "quota_load_error": "No se pudo comprobar tu límite mensual en este momento. Comprueba tu conexión e inténtalo de nuevo.",
     "retry_btn": "Reintentar",
     "reward_processing": "Validando recompensa...",
-    "native_ad_app_required": "Los vídeos bonificados solo se reproducen dentro de la app nativa de iOS o Android."
+    "native_ad_app_required": "Los vídeos bonificados solo se reproducen dentro de la app nativa de iOS o Android.",
+    "sign_in_btn": "Iniciar sesión",
+    "web_mobile_share_hint": "Los vídeos bonificados solo se reproducen en la App móvil (iOS/Android). Para desbloquearlo gratis:",
+    "web_mobile_import_hint": "Los vídeos bonificados solo se reproducen en la App móvil (iOS/Android). Para importarlo gratis:",
+    "deck_code_label": "Código del mazo"
   },
   "shared_page": {
     "gate_modal_pill": "IMPORTAR MAZO · PLAN FREE",

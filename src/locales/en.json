@@ -91,6 +91,11 @@
     "new_deck_desc": "Cards and spaced repetition",
     "new_visual_atlas": "New Visual Atlas",
     "new_visual_atlas_desc": "Interactive diagram and image occlusion",
+    "import_shared_deck": "Import shared deck",
+    "import_shared_deck_desc": "Paste a link or code",
+    "import_shared_label": "Shared link or deck code",
+    "import_shared_open": "Open shared deck",
+    "import_shared_invalid": "Paste a valid shared link (flashmente.com/shared/...) or deck code.",
     "atlas_under_construction": "Visual Mode under construction...",
     "location": "Location:",
     "home": "Home",
@@ -526,7 +531,11 @@
     "quota_load_error": "Could not verify your monthly quota right now. Check your connection and try again.",
     "retry_btn": "Retry",
     "reward_processing": "Validating reward...",
-    "native_ad_app_required": "Rewarded videos are only available inside the native iOS or Android app."
+    "native_ad_app_required": "Rewarded videos are only available inside the native iOS or Android app.",
+    "sign_in_btn": "Sign in",
+    "web_mobile_share_hint": "Rewarded videos only play in the Mobile App (iOS/Android). To unlock it for free:",
+    "web_mobile_import_hint": "Rewarded videos only play in the Mobile App (iOS/Android). To import it for free:",
+    "deck_code_label": "Deck code"
   },
   "shared_page": {
     "gate_modal_pill": "IMPORT DECK · FREE PLAN",
