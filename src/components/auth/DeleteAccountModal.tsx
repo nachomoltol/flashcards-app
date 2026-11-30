@@ -84,7 +84,7 @@ export function DeleteAccountModal({ isOpen, onClose }: DeleteAccountModalProps)
       aria-labelledby="delete-account-title"
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-white dark:bg-neutral-900 border border-red-200 dark:border-red-500/30 p-6 sm:p-7 shadow-2xl shadow-red-950/10 dark:shadow-red-950/40 text-left space-y-5 animate-in zoom-in-95 duration-150 relative"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-white dark:bg-neutral-900 border border-red-200 dark:border-red-500/30 p-6 sm:p-7 shadow-2xl shadow-red-950/10 dark:shadow-red-950/40 text-left space-y-5 animate-in zoom-in-95 duration-150 relative"
       >
         {/* Botón cerrar */}
         <button

@@ -16,6 +16,11 @@ import {
 import {
   DeleteAccountRequestButton,
   PrivacyProExemptionText,
+  PrivacyOfficialWebsiteItem,
+  PrivacyUserSubscriptionStatusText,
+  PrivacyUsageAdsAndPlanText,
+  PrivacyTermsSectionHeading,
+  PrivacyBillingClauseText,
   PrivacyStripeProviderBlock,
   PrivacyTermsModelProSection,
 } from '@/components/privacy/DeleteAccountRequestButton';
@@ -106,15 +111,7 @@ export default function PrivacidadPage() {
                     nachomoltol@gmail.com
                   </a>
                 </li>
-                <li>
-                  <strong>Sitio web oficial:</strong>{' '}
-                  <a
-                    href="https://flashmente.com"
-                    className="font-semibold text-slate-900 underline decoration-slate-400 hover:decoration-slate-900 transition-colors"
-                  >
-                    https://flashmente.com
-                  </a>
-                </li>
+                <PrivacyOfficialWebsiteItem />
               </ul>
             </div>
           </div>
@@ -141,10 +138,7 @@ export default function PrivacidadPage() {
               </li>
               <li className="p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 text-slate-800 text-sm flex items-start gap-2.5">
                 <span className="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0" />
-                <span>
-                  <strong>Identificadores de usuario:</strong> ID interno generado por el sistema de
-                  autenticación y estado de suscripción (Plan Gratuito / PRO).
-                </span>
+                <PrivacyUserSubscriptionStatusText />
               </li>
               <li className="p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 text-slate-800 text-sm flex items-start gap-2.5">
                 <span className="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0" />
@@ -198,10 +192,7 @@ export default function PrivacidadPage() {
               </li>
               <li className="flex items-start gap-3 text-slate-700 text-sm sm:text-base">
                 <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mt-2 shrink-0" />
-                <span>
-                  Mostrar anuncios y anuncios recompensados en la versión gratuita mediante Google
-                  AdMob, o gestionar tu suscripción sin anuncios en el modelo Flashmente PRO.
-                </span>
+                <PrivacyUsageAdsAndPlanText />
               </li>
             </ul>
 
@@ -380,7 +371,7 @@ export default function PrivacidadPage() {
               <span className="flex items-center justify-center w-7 h-7 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold shrink-0">
                 7
               </span>
-              Términos y Condiciones de Uso del Servicio y Modelo PRO
+              <PrivacyTermsSectionHeading />
             </h2>
             <p className="text-slate-700 leading-relaxed text-sm sm:text-base">
               El acceso y uso de la aplicación web y móvil <strong>Flashmente</strong> atribuye la
@@ -411,8 +402,7 @@ export default function PrivacidadPage() {
                   <span>7.3. Atención al usuario, reclamaciones y contacto del operador</span>
                 </div>
                 <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
-                  Para cualquier consulta técnica, ejercicio de derechos de consumidor, facturación
-                  del modelo PRO o comunicación legal relacionada con la Ley de Servicios Digitales
+                  <PrivacyBillingClauseText /> relacionada con la Ley de Servicios Digitales
                   (DSA), Google Play Store y Apple App Store, el titular responsable{' '}
                   <strong>Ignacio Molina Toledo</strong> atiende directamente en el correo
                   electrónico{' '}

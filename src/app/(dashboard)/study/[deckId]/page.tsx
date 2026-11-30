@@ -1241,7 +1241,7 @@ export default function StudyPage({ params }: StudyPageProps) {
       {/* Modal de Edición de Tarjeta en Modo Estudio */}
       {isEditModalOpen && currentCard && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-lg rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 sm:p-6 shadow-2xl relative space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-lg rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 sm:p-6 shadow-2xl relative space-y-4 max-h-[90dvh] overflow-y-auto">
             {/* Header del Modal */}
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200 dark:border-neutral-800">
               <div className="flex items-center gap-2.5">
@@ -1350,7 +1350,7 @@ export default function StudyPage({ params }: StudyPageProps) {
       {/* Modal Rápido de Nota de Estudio (Bombilla) */}
       {isNoteModalOpen && currentCard && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 sm:p-6 shadow-2xl relative space-y-4 animate-in zoom-in-95">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 sm:p-6 shadow-2xl relative space-y-4 animate-in zoom-in-95">
             {/* Header del Modal */}
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200 dark:border-neutral-800">
               <div className="flex items-center gap-2.5">

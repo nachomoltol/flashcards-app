@@ -15,6 +15,81 @@ export function PrivacyProExemptionText() {
   );
 }
 
+export function PrivacyOfficialWebsiteItem() {
+  const platform = usePlatform();
+  if (platform.isNativeIOS) return null;
+  return (
+    <li>
+      <strong>Sitio web oficial:</strong>{' '}
+      <a
+        href="https://flashmente.com"
+        className="font-semibold text-slate-900 underline decoration-slate-400 hover:decoration-slate-900 transition-colors"
+      >
+        https://flashmente.com
+      </a>
+    </li>
+  );
+}
+
+export function PrivacyUserSubscriptionStatusText() {
+  const platform = usePlatform();
+  if (platform.isNativeIOS) {
+    return (
+      <span>
+        <strong>Identificadores de usuario:</strong> ID interno generado por el sistema de
+        autenticación y control de cuota gratuita mensual.
+      </span>
+    );
+  }
+  return (
+    <span>
+      <strong>Identificadores de usuario:</strong> ID interno generado por el sistema de
+      autenticación y estado de suscripción (Plan Gratuito / PRO).
+    </span>
+  );
+}
+
+export function PrivacyUsageAdsAndPlanText() {
+  const platform = usePlatform();
+  if (platform.isNativeIOS) {
+    return (
+      <span>
+        Mostrar anuncios y anuncios recompensados de forma voluntaria en la versión gratuita
+        mediante Google AdMob para ampliar tu cuota mensual.
+      </span>
+    );
+  }
+  return (
+    <span>
+      Mostrar anuncios y anuncios recompensados en la versión gratuita mediante Google AdMob, o
+      gestionar tu suscripción sin anuncios en el modelo Flashmente PRO.
+    </span>
+  );
+}
+
+export function PrivacyTermsSectionHeading() {
+  const platform = usePlatform();
+  if (platform.isNativeIOS) {
+    return <>Términos y Condiciones de Uso del Servicio</>;
+  }
+  return <>Términos y Condiciones de Uso del Servicio y Modelo PRO</>;
+}
+
+export function PrivacyBillingClauseText() {
+  const platform = usePlatform();
+  if (platform.isNativeIOS) {
+    return (
+      <>Para cualquier consulta técnica, ejercicio de derechos de consumidor o comunicación legal</>
+    );
+  }
+  return (
+    <>
+      Para cualquier consulta técnica, ejercicio de derechos de consumidor, facturación del modelo
+      PRO o comunicación legal
+    </>
+  );
+}
+
 export function PrivacyStripeProviderBlock() {
   const platform = usePlatform();
   if (platform.isNativeIOS) return null;
