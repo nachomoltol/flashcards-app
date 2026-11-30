@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Capacitor } from '@capacitor/core';
 import { useDeckStore, useAuthStore, useLanguageStore, type DeckWithStats } from '@/stores';
@@ -39,6 +39,12 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
   const [copied, setCopied] = useState(false);
   const [origin, setOrigin] = useState('');
 
+  const deckId = deck?.id || null;
+  const latestDeckRef = useRef(deck);
+  latestDeckRef.current = deck;
+  const isSyncingRef = useRef(false);
+  const isLoadingQuotaRef = useRef(false);
+
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setOrigin(window.location.origin);
@@ -46,40 +52,69 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
   }, []);
 
   const syncDeckShareState = useCallback(async (): Promise<boolean> => {
-    if (!deck?.id) return false;
+    if (!deckId || isSyncingRef.current) return false;
+    isSyncingRef.current = true;
     try {
       const { data, error } = await supabase
         .from('decks')
         .select('is_public, share_id')
-        .eq('id', deck.id)
+        .eq('id', deckId)
         .maybeSingle();
 
       if (error || !data) return false;
 
-      if (data.is_public && data.share_id) {
-        const cleanShareId = data.share_id.trim();
-        setIsPublic(true);
-        setShareId(cleanShareId);
+      const remoteShareId =
+        typeof data.share_id === 'string' && data.share_id.trim() ? data.share_id.trim() : null;
+      const remoteIsPublic = Boolean(data.is_public && remoteShareId);
+
+      setIsPublic((prev) => (prev === remoteIsPublic ? prev : remoteIsPublic));
+      setShareId((prev) => (prev === remoteShareId ? prev : remoteShareId));
+
+      if (remoteIsPublic) {
         setErrorMsg(null);
         setRevokedNotice(false);
-        useDeckStore.setState((state) => ({
-          decks: state.decks.map((d) =>
-            d.id === deck.id ? { ...d, is_public: true, share_id: cleanShareId } : d
-          ),
-          currentDeck:
-            state.currentDeck?.id === deck.id
-              ? { ...state.currentDeck, is_public: true, share_id: cleanShareId }
-              : state.currentDeck,
-        }));
-        return true;
       }
-      return false;
+
+      // Solo actualizar el store si is_public o share_id cambiaron realmente para evitar re-renders innecesarios
+      useDeckStore.setState((state) => {
+        const deckChanged = state.decks.some(
+          (d) =>
+            d.id === deckId &&
+            (Boolean(d.is_public) !== remoteIsPublic || (d.share_id || null) !== remoteShareId)
+        );
+        const currentDeckChanged =
+          state.currentDeck?.id === deckId &&
+          (Boolean(state.currentDeck.is_public) !== remoteIsPublic ||
+            (state.currentDeck.share_id || null) !== remoteShareId);
+
+        if (!deckChanged && !currentDeckChanged) {
+          return state;
+        }
+
+        return {
+          decks: deckChanged
+            ? state.decks.map((d) =>
+                d.id === deckId ? { ...d, is_public: remoteIsPublic, share_id: remoteShareId } : d
+              )
+            : state.decks,
+          currentDeck:
+            currentDeckChanged && state.currentDeck
+              ? { ...state.currentDeck, is_public: remoteIsPublic, share_id: remoteShareId }
+              : state.currentDeck,
+        };
+      });
+
+      return remoteIsPublic;
     } catch {
       return false;
+    } finally {
+      isSyncingRef.current = false;
     }
-  }, [deck?.id]);
+  }, [deckId]);
 
   const loadQuota = useCallback(async () => {
+    if (isLoadingQuotaRef.current) return null;
+    isLoadingQuotaRef.current = true;
     setIsLoadingQuota(true);
     try {
       const [{ accessToken }, clientDeviceId] = await Promise.all([
@@ -92,12 +127,14 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
     } catch {
       return null;
     } finally {
+      isLoadingQuotaRef.current = false;
       setIsLoadingQuota(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!isOpen || !deck) {
+    const activeDeck = latestDeckRef.current;
+    if (!isOpen || !deckId || !activeDeck) {
       setShareId(null);
       setIsPublic(false);
       setCopied(false);
@@ -106,8 +143,8 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
       return;
     }
 
-    setIsPublic(Boolean(deck.is_public && deck.share_id));
-    setShareId(deck.share_id || null);
+    setIsPublic(Boolean(activeDeck.is_public && activeDeck.share_id));
+    setShareId(activeDeck.share_id || null);
     setErrorMsg(null);
     setRevokedNotice(false);
     if (Capacitor.isNativePlatform() || detectPlatform().isNativeApp) {
@@ -115,7 +152,7 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
     }
     syncDeckShareState();
     loadQuota();
-  }, [isOpen, deck, loadQuota, syncDeckShareState]);
+  }, [isOpen, deckId, loadQuota, syncDeckShareState]);
 
   if (!isOpen || !deck) return null;
 
