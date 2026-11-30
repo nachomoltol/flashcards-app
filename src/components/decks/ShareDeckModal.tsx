@@ -12,7 +12,7 @@ import { getClientDeviceId } from '@/lib/deviceId';
 import { preloadRewardedAd } from '@/lib/admob';
 import { getShareImportQuotaAction, type ShareImportQuotaStatus } from '@/app/actions/sharedDeck';
 import { ShareImportGateCard } from './ShareImportGateCard';
-import { X, Check, Copy, Link2, ShieldOff, Loader2, AlertCircle } from 'lucide-react';
+import { X, Check, Copy, Link2, ShieldOff, Loader2, AlertCircle, HelpCircle } from 'lucide-react';
 
 interface ShareDeckModalProps {
   isOpen: boolean;
@@ -34,6 +34,7 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
   const [isActivating, setIsActivating] = useState(false);
   const [isRevoking, setIsRevoking] = useState(false);
   const [revokedNotice, setRevokedNotice] = useState(false);
+  const [showRevokeHelp, setShowRevokeHelp] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [quota, setQuota] = useState<ShareImportQuotaStatus | null>(null);
   const [copied, setCopied] = useState(false);
@@ -140,6 +141,7 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
       setCopied(false);
       setErrorMsg(null);
       setRevokedNotice(false);
+      setShowRevokeHelp(false);
       return;
     }
 
@@ -147,6 +149,7 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
     setShareId(activeDeck.share_id || null);
     setErrorMsg(null);
     setRevokedNotice(false);
+    setShowRevokeHelp(false);
     if (Capacitor.isNativePlatform() || detectPlatform().isNativeApp) {
       preloadRewardedAd().catch(() => {});
     }
@@ -198,6 +201,7 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
       if (res.success) {
         setIsPublic(false);
         setCopied(false);
+        setShowRevokeHelp(false);
         setRevokedNotice(true);
       } else {
         setErrorMsg(res.message || t('share_modal.revoke_error', 'No se pudo desactivar el enlace público.'));
@@ -356,16 +360,69 @@ export function ShareDeckModal({ isOpen, onClose, deck }: ShareDeckModalProps) {
               <div>{t('share_modal.note')}</div>
             </div>
 
-            {/* Revoke Public Link */}
-            <button
-              type="button"
-              disabled={isRevoking}
-              onClick={handleRevokeShare}
-              className="w-full py-2 px-3 rounded-xl border border-rose-500/30 bg-rose-500/5 hover:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-            >
-              {isRevoking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldOff className="w-3.5 h-3.5" />}
-              <span>{t('share_modal.revoke_link_btn', 'Desactivar enlace público')}</span>
-            </button>
+            {/* Revoke Public Link + Contextual Help Toggle */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isRevoking}
+                  onClick={handleRevokeShare}
+                  className="flex-1 min-w-0 py-2 px-3 rounded-xl border border-rose-500/30 bg-rose-500/5 hover:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                >
+                  {isRevoking ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <ShieldOff className="w-3.5 h-3.5 shrink-0" />}
+                  <span className="truncate">{t('share_modal.revoke_link_btn', 'Desactivar enlace público')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowRevokeHelp((prev) => !prev);
+                  }}
+                  aria-expanded={showRevokeHelp}
+                  aria-controls="revoke-link-help-panel"
+                  aria-label={t('share_modal.revoke_help_aria', '¿Qué hace desactivar el enlace público?')}
+                  title={t('share_modal.revoke_help_aria', '¿Qué hace desactivar el enlace público?')}
+                  className={`shrink-0 w-9 h-9 rounded-xl border flex items-center justify-center transition cursor-pointer ${
+                    showRevokeHelp
+                      ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                      : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                  }`}
+                >
+                  <HelpCircle className="w-4 h-4" />
+                </button>
+              </div>
+
+              {showRevokeHelp && (
+                <div
+                  id="revoke-link-help-panel"
+                  className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-950/90 border border-neutral-200 dark:border-neutral-800 text-[11px] text-neutral-700 dark:text-neutral-300 space-y-1.5 leading-snug animate-in fade-in duration-150"
+                >
+                  <p className="font-semibold text-neutral-900 dark:text-white">
+                    {t('share_modal.revoke_help_title', '¿Qué ocurre al desactivar el enlace?')}
+                  </p>
+                  <ul className="space-y-1 list-disc pl-4">
+                    <li>
+                      {t(
+                        'share_modal.revoke_help_point_1',
+                        'El enlace deja de funcionar al momento y el mazo vuelve a estado Privado.'
+                      )}
+                    </li>
+                    <li>
+                      {t(
+                        'share_modal.revoke_help_point_2',
+                        'Tu mazo, tus tarjetas y tu progreso no se borran (y quien ya lo importó conserva su copia).'
+                      )}
+                    </li>
+                    <li>
+                      {t(
+                        'share_modal.revoke_help_point_3',
+                        'Desactivarlo no devuelve el cupo gastado este mes; volver a activarlo contará como una nueva compartición.'
+                      )}
+                    </li>
+                  </ul>
+                </div>
+              )}
+            </div>
           </>
         ) : isLoadingQuota && !quota ? (
           <div className="py-6 flex items-center justify-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
