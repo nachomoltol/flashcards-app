@@ -7,8 +7,8 @@ const nextConfig: NextConfig = {
     return [
       {
         // Redirigir de apex (flashmente.com) a www EXCEPTO /.well-known/assetlinks.json
-        // para que Google Play Console reciba HTTP 200 directo sin redirección (301/308).
-        source: '/:path((?!\\.well-known/assetlinks\\.json$).*)',
+        // y /.well-known/apple-app-site-association para que Google y Apple reciban HTTP 200 directo.
+        source: '/:path((?!\\.well-known/(?:assetlinks\\.json|apple-app-site-association)$).*)',
         has: [
           {
             type: 'host',
@@ -70,6 +70,19 @@ const nextConfig: NextConfig = {
       },
       {
         source: '/.well-known/assetlinks.json',
+        headers: [
+          {
+            key: 'Content-Type',
+            value: 'application/json',
+          },
+          {
+            key: 'Access-Control-Allow-Origin',
+            value: '*',
+          },
+        ],
+      },
+      {
+        source: '/.well-known/apple-app-site-association',
         headers: [
           {
             key: 'Content-Type',

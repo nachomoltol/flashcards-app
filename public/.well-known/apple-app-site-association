@@ -1,0 +1,17 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "TEAM_ID.com.flashmente.app"
+        ],
+        "components": [
+          {
+            "/": "/shared/*",
+            "comment": "Abrir enlaces de mazos compartidos (/shared/...) directamente en la app iOS de Flashmente"
+          }
+        ]
+      }
+    ]
+  }
+}
