@@ -26,6 +26,8 @@ import {
   evaluateObjectiveAnswer,
 } from '@/stores';
 import { formatSeconds } from '@/hooks/useExamTimer';
+import { parseMultipleChoice } from '@/components/cards/FormattedCardView';
+import { buildMultipleChoiceDisplay } from '@/lib/multipleChoiceShuffle';
 
 interface ExamResultsViewProps {
   deckId: string;
@@ -38,6 +40,7 @@ export function ExamResultsView({ deckId, deckTitle, onRetry }: ExamResultsViewP
   const { t } = useLanguageStore();
   const {
     cards,
+    examSeed,
     answers,
     selfEvaluations,
     setSelfEvaluation,
@@ -375,6 +378,34 @@ export function ExamResultsView({ deckId, deckTitle, onRetry }: ExamResultsViewP
 
             const isObjective = format === 'multiple_choice' || format === 'true_false';
 
+            const mcView =
+              format === 'multiple_choice'
+                ? (() => {
+                    const parsed = parseMultipleChoice(card.front);
+                    return buildMultipleChoiceDisplay(
+                      parsed.question,
+                      parsed.options,
+                      card.back,
+                      examSeed ? `${examSeed}-${card.id}` : card.id
+                    );
+                  })()
+                : null;
+
+            const chosenMcOption =
+              mcView && userAnswer
+                ? mcView.displayOptions.find(
+                    (o) => o.originalKey.toLowerCase() === userAnswer.toLowerCase()
+                  )
+                : undefined;
+
+            const displayUserAnswer = chosenMcOption
+              ? `${chosenMcOption.displayKey}) ${chosenMcOption.text}`
+              : userAnswer;
+
+            const displayStatement = mcView ? mcView.formattedFront : card.front;
+            const displayHeaderTitle = mcView ? mcView.question : card.front;
+            const displayOfficialSolution = mcView ? mcView.displayBack : card.back;
+
             let status: 'correct' | 'incorrect' | 'blank' = 'blank';
             if (isObjective) {
               status = evaluateObjectiveAnswer(card, userAnswer);
@@ -420,7 +451,7 @@ export function ExamResultsView({ deckId, deckTitle, onRetry }: ExamResultsViewP
                     </span>
 
                     <p className="text-xs sm:text-sm font-semibold text-neutral-900 dark:text-white truncate">
-                      {card.front}
+                      {displayHeaderTitle}
                     </p>
                   </div>
 
@@ -438,7 +469,7 @@ export function ExamResultsView({ deckId, deckTitle, onRetry }: ExamResultsViewP
                         {t('exam.full_statement', 'Enunciado:')}
                       </span>
                       <p className="font-medium text-neutral-900 dark:text-white whitespace-pre-wrap">
-                        {card.front}
+                        {displayStatement}
                       </p>
                     </div>
 
@@ -448,7 +479,7 @@ export function ExamResultsView({ deckId, deckTitle, onRetry }: ExamResultsViewP
                         {t('exam.your_answer_label', 'Tu respuesta:')}
                       </span>
                       <p className="font-semibold text-neutral-900 dark:text-white">
-                        {userAnswer ? userAnswer : t('exam.unanswered_placeholder', '(En blanco)')}
+                        {displayUserAnswer ? displayUserAnswer : t('exam.unanswered_placeholder', '(En blanco)')}
                       </p>
                     </div>
 
@@ -458,7 +489,7 @@ export function ExamResultsView({ deckId, deckTitle, onRetry }: ExamResultsViewP
                         {t('exam.official_solution', 'Solución oficial:')}
                       </span>
                       <p className="font-medium text-neutral-900 dark:text-white whitespace-pre-wrap">
-                        {card.back}
+                        {displayOfficialSolution}
                       </p>
                     </div>
 

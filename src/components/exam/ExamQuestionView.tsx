@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Flag, Volume2, Check, X } from 'lucide-react';
 import { useLanguageStore, useExamStore, type CardRow } from '@/stores';
 import { parseMultipleChoice, renderClozeContent } from '@/components/cards/FormattedCardView';
+import { buildMultipleChoiceDisplay } from '@/lib/multipleChoiceShuffle';
 
 interface ExamQuestionViewProps {
   card: CardRow;
@@ -13,7 +14,7 @@ interface ExamQuestionViewProps {
 
 export function ExamQuestionView({ card, index, total }: ExamQuestionViewProps) {
   const { t, language } = useLanguageStore();
-  const { answers, selectAnswer, flagged, toggleFlag } = useExamStore();
+  const { answers, examSeed, selectAnswer, flagged, toggleFlag } = useExamStore();
 
   const isFlagged = flagged.includes(card.id);
   const currentAnswer = answers[card.id] || '';
@@ -22,6 +23,17 @@ export function ExamQuestionView({ card, index, total }: ExamQuestionViewProps) 
     card.cardFormat ||
     card.card_format ||
     (card.card_type === 'cloze' ? 'cloze' : 'basic');
+
+  const mcView = useMemo(() => {
+    if (format !== 'multiple_choice') return null;
+    const { question, options } = parseMultipleChoice(card.front);
+    return buildMultipleChoiceDisplay(
+      question,
+      options,
+      card.back,
+      examSeed ? `${examSeed}-${card.id}` : card.id
+    );
+  }, [format, card.front, card.back, card.id, examSeed]);
 
   // Text-to-Speech
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -59,8 +71,8 @@ export function ExamQuestionView({ card, index, total }: ExamQuestionViewProps) 
   };
 
   // 1. FORMATO: MULTIPLE CHOICE
-  if (format === 'multiple_choice') {
-    const { question, options } = parseMultipleChoice(card.front);
+  if (format === 'multiple_choice' && mcView) {
+    const { question, displayOptions } = mcView;
 
     return (
       <div className="w-full space-y-4 sm:space-y-6 text-left">
@@ -107,13 +119,13 @@ export function ExamQuestionView({ card, index, total }: ExamQuestionViewProps) 
 
         {/* Options Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 pt-2">
-          {options.map((opt, optIndex) => {
-            const isSelected = currentAnswer.toLowerCase() === opt.key.toLowerCase();
+          {displayOptions.map((opt, optIndex) => {
+            const isSelected = currentAnswer.toLowerCase() === opt.originalKey.toLowerCase();
             return (
               <button
-                key={`exam-opt-${card.id || ''}-${opt.key || ''}-${optIndex}`}
+                key={`exam-opt-${card.id || ''}-${opt.displayKey || ''}-${optIndex}`}
                 type="button"
-                onClick={() => selectAnswer(card.id, opt.key)}
+                onClick={() => selectAnswer(card.id, opt.originalKey)}
                 className={`p-3.5 sm:p-4 rounded-xl sm:rounded-2xl border text-left transition-all duration-150 flex items-start gap-3 active:scale-[0.99] cursor-pointer ${
                   isSelected
                     ? 'border-indigo-600 bg-indigo-50 text-indigo-950 ring-2 ring-indigo-500/30 dark:border-indigo-500 dark:bg-indigo-600/20 dark:text-white shadow-md'
@@ -127,7 +139,7 @@ export function ExamQuestionView({ card, index, total }: ExamQuestionViewProps) 
                       : 'bg-neutral-100 text-neutral-700 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700'
                   }`}
                 >
-                  {opt.key}
+                  {opt.displayKey}
                 </span>
                 <span className="text-xs sm:text-sm font-medium leading-relaxed pt-0.5">
                   {opt.text}

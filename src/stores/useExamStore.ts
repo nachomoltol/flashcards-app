@@ -36,6 +36,7 @@ interface ExamState {
 
   // Estado de la sesión
   cards: CardRow[];
+  examSeed: string;
   currentIndex: number;
   answers: Record<string, string>; // cardId -> valor respondido ('a', 'b', 'verdadero', 'falso', o texto abierto)
   selfEvaluations: Record<string, 'correct' | 'incorrect'>; // cardId -> auto-evaluación para basic/cloze
@@ -110,6 +111,7 @@ export const useExamStore = create<ExamState>((set, get) => ({
   },
 
   cards: [],
+  examSeed: '',
   currentIndex: 0,
   answers: {},
   selfEvaluations: {},
@@ -142,6 +144,7 @@ export const useExamStore = create<ExamState>((set, get) => ({
     set({
       config: mergedConfig,
       cards: selected,
+      examSeed: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       currentIndex: 0,
       answers: {},
       selfEvaluations: {},
@@ -206,6 +209,7 @@ export const useExamStore = create<ExamState>((set, get) => ({
   resetExam: () => {
     set({
       cards: [],
+      examSeed: '',
       currentIndex: 0,
       answers: {},
       selfEvaluations: {},

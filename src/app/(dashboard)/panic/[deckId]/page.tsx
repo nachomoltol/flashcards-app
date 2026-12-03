@@ -67,6 +67,9 @@ export default function PanicPage({ params }: PanicPageProps) {
 
   const [isAnswerRevealed, setIsAnswerRevealed] = useState(false);
   const [cardTurn, setCardTurn] = useState(0);
+  const [panicShuffleSeed, setPanicShuffleSeed] = useState<string>(
+    () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
 
   // Cargar el mazo y las tarjetas si aún no están cargados (sin join duplicado en fetchDeckById)
   useEffect(() => {
@@ -110,6 +113,7 @@ export default function PanicPage({ params }: PanicPageProps) {
   // Iniciar la sesión rápida
   const handleStartSession = useCallback(
     (filter: PanicFilter) => {
+      setPanicShuffleSeed(`${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       initPanicSession(allCards, filter, deckId, customCardIds);
       setIsAnswerRevealed(false);
       setCardTurn((prev) => prev + 1);
@@ -529,6 +533,7 @@ export default function PanicPage({ params }: PanicPageProps) {
                 key={`${currentCard.id}-${cardTurn}`}
                 cardId={currentCard.id}
                 resetKey={cardTurn}
+                shuffleSeed={`${panicShuffleSeed}-${currentCard.id}-${cardTurn}`}
                 front={currentCard.front}
                 back={currentCard.back}
                 notes={currentCard.notes}

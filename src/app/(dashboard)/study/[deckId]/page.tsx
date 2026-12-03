@@ -16,6 +16,8 @@ import { FormattedCardView, parseMultipleChoice } from '@/components/cards';
 import { StudyRatingHelpModal, SocraticTutorDrawer } from '@/components/study';
 import { getDeckColorStyles } from '@/lib/colors';
 import { compressImage } from '@/lib/imageCompression';
+import { shuffleArray } from '@/lib/cardUtils';
+import { buildMultipleChoiceDisplay } from '@/lib/multipleChoiceShuffle';
 
 interface StudyPageProps {
   params: Promise<{ deckId: string }>;
@@ -63,9 +65,12 @@ export default function StudyPage({ params }: StudyPageProps) {
   // Estado para el modal de ayuda contextual con la Regla de Oro FSRS
   const [isRatingHelpOpen, setIsRatingHelpOpen] = useState(false);
 
-  // Estados para el Tutor Socrático Post-Fallo
+  // Estados para el Tutor Socrático Post-Fallo y semilla de barajado x4 estable por sesión/turno
   const [isTutorDrawerOpen, setIsTutorDrawerOpen] = useState(false);
   const [selectedOptionForTutor, setSelectedOptionForTutor] = useState<string | undefined>(undefined);
+  const [sessionShuffleSeed, setSessionShuffleSeed] = useState<string>(
+    () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
 
   // Función unificada para revelar respuesta
   const handleReveal = useCallback(() => {
@@ -718,7 +723,8 @@ export default function StudyPage({ params }: StudyPageProps) {
               setIsFreePracticeMode(true);
               setRequeuedCardIds({});
               setIsCustomDaysOpen(false);
-              setQueue(allCards);
+              setSessionShuffleSeed(`${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+              setQueue(shuffleArray(allCards));
               setCurrentIndex(0);
               setIsAnswerRevealed(false);
               setIsTutorDrawerOpen(false);
@@ -962,6 +968,8 @@ export default function StudyPage({ params }: StudyPageProps) {
             <FormattedCardView
               key={`${currentCard.id}-${currentIndex}`}
               cardId={currentCard.id}
+              resetKey={currentIndex}
+              shuffleSeed={`${sessionShuffleSeed}-${currentCard.id}-${currentIndex}`}
               front={currentCard.front}
               back={currentCard.back}
               notes={currentCard.notes}
@@ -1022,22 +1030,43 @@ export default function StudyPage({ params }: StudyPageProps) {
                   </button>
                 </div>
               )}
-              <SocraticTutorDrawer
-                key={`${currentCard?.id || 'tutor'}-${currentIndex}`}
-                isOpen={isTutorDrawerOpen}
-                deckTitle={currentDeck?.title || 'Estudio'}
-                question={currentCard?.front || ''}
-                options={
-                  currentCard?.card_type === 'multiple_choice' || currentCard?.card_format === 'multiple_choice'
-                    ? parseMultipleChoice(currentCard.front).options.map((o) => `${o.key}) ${o.text}`)
-                    : undefined
-                }
-                correctAnswer={currentCard?.back || ''}
-                selectedAnswer={selectedOptionForTutor}
-                onContinue={handleContinueAfterAgain}
-                onScheduleDays={!isFreePracticeMode ? handleCustomDaysSelect : undefined}
-                isSchedulingDays={isApplyingCustomDays}
-              />
+              {(() => {
+                const isMcTutor =
+                  currentCard?.card_type === 'multiple_choice' ||
+                  currentCard?.card_format === 'multiple_choice' ||
+                  currentCard?.cardFormat === 'multiple_choice';
+                const mcForTutor =
+                  isMcTutor && currentCard
+                    ? (() => {
+                        const parsed = parseMultipleChoice(currentCard.front);
+                        return buildMultipleChoiceDisplay(
+                          parsed.question,
+                          parsed.options,
+                          currentCard.back,
+                          `${sessionShuffleSeed}-${currentCard.id}-${currentIndex}`
+                        );
+                      })()
+                    : null;
+
+                return (
+                  <SocraticTutorDrawer
+                    key={`${currentCard?.id || 'tutor'}-${currentIndex}`}
+                    isOpen={isTutorDrawerOpen}
+                    deckTitle={currentDeck?.title || 'Estudio'}
+                    question={mcForTutor ? mcForTutor.formattedFront : currentCard?.front || ''}
+                    options={
+                      mcForTutor
+                        ? mcForTutor.displayOptions.map((o) => `${o.displayKey}) ${o.text}`)
+                        : undefined
+                    }
+                    correctAnswer={mcForTutor ? mcForTutor.displayBack : currentCard?.back || ''}
+                    selectedAnswer={selectedOptionForTutor}
+                    onContinue={handleContinueAfterAgain}
+                    onScheduleDays={!isFreePracticeMode ? handleCustomDaysSelect : undefined}
+                    isSchedulingDays={isApplyingCustomDays}
+                  />
+                );
+              })()}
             </div>
           ) : (
             /* FSRS 4 Rating Buttons */

@@ -24,7 +24,9 @@
 
 import {
   isCardDueForStudy,
-  compareDueReviewsFreshFirst,
+  orderDueReviewCardsBalanced,
+  getBalancedReviewsPerNew,
+  shuffleQueueItems,
   mixReviewsAndNewCards,
 } from './scheduler';
 
@@ -120,24 +122,22 @@ export function buildInterleavedCombinedQueue<T extends CardQueueItem>(
     }
   }
 
-  // 2. Ordenar internamente los repasos dando prioridad a las tarjetas frescas del ciclo actual
-  //    (estudiadas ayer/hoy) antes de repartirlas en Round-Robin por mazo de origen
-  dueReviewCards.sort((a, b) => compareDueReviewsFreshFirst(a, b, now));
+  // 2. Ordenar repasos equilibrando pasos inmediatos + alternancia recientes/antiguos,
+  //    y dar variedad aleatoria a las tarjetas nuevas antes de repartir en Round-Robin por mazo
+  const orderedDueReviews = orderDueReviewCardsBalanced(dueReviewCards, now);
   futureReviewCards.sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime());
-  newCards.sort(
-    (a, b) =>
-      new Date(a.created_at || a.due).getTime() - new Date(b.created_at || b.due).getTime()
-  );
+  const variedNewCards = shuffleQueueItems(newCards);
 
   // 3. Aplicar Round-Robin entre mazos tanto para repasos vencidos como para tarjetas nuevas,
-  //    e intercalarlos en proporción saludable 3:1 (3 de Repaso por cada 1 Nueva).
-  const interleavedDueReviews = interleaveCardsByDeck(dueReviewCards, deckOrder);
-  const interleavedNewCards = interleaveCardsByDeck(newCards, deckOrder);
+  //    e intercalarlos con proporción equilibrada (1:1 en carga normal, 2:1 si hay >= 20 repasos).
+  const interleavedDueReviews = interleaveCardsByDeck(orderedDueReviews, deckOrder);
+  const interleavedNewCards = interleaveCardsByDeck(variedNewCards, deckOrder);
+  const reviewsPerNew = getBalancedReviewsPerNew(interleavedDueReviews.length);
 
   const interleavedActiveQueue = mixReviewsAndNewCards(
     interleavedDueReviews,
     interleavedNewCards,
-    3
+    reviewsPerNew
   );
 
   if (options.includeFuture && futureReviewCards.length > 0) {

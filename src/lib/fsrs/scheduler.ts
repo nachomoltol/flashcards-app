@@ -280,14 +280,92 @@ export function compareDueReviewsFreshFirst(
 }
 
 /**
+ * Barajado Fisher-Yates sin mutar el array original.
+ */
+export function shuffleQueueItems<T>(items: T[]): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+/**
+ * Ordena las tarjetas de repaso vencidas con equilibrio:
+ * 1) Máxima prioridad a tarjetas en aprendizaje/reaprendizaje inmediato (state 1 o 3, pasos cortos 10m/3h).
+ * 2) Para repasos consolidados (state 2), alterna 1:1 los recientes (ayer/hoy, ligeramente barajados)
+ *    con los vencidos más antiguos para evitar que un mismo grupo reciente monopolice siempre el inicio.
+ */
+export function orderDueReviewCardsBalanced<T extends FSRSCardInput>(
+  dueReviewCards: T[],
+  now: Date = new Date()
+): T[] {
+  if (!dueReviewCards || dueReviewCards.length <= 1) return [...(dueReviewCards || [])];
+
+  const yesterdayStart = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - 1,
+    0,
+    0,
+    0,
+    0
+  ).getTime();
+
+  const shortTermLearning: T[] = [];
+  const recentMature: T[] = [];
+  const olderMature: T[] = [];
+
+  for (const card of dueReviewCards) {
+    const state = card.state ?? 0;
+    if (state === State.Learning || state === State.Relearning) {
+      shortTermLearning.push(card);
+      continue;
+    }
+
+    const dueTime = card.due ? new Date(card.due).getTime() : 0;
+    const lastTime = card.last_review ? new Date(card.last_review).getTime() : 0;
+    const isFresh = lastTime >= yesterdayStart || dueTime >= yesterdayStart;
+
+    if (isFresh) {
+      recentMature.push(card);
+    } else {
+      olderMature.push(card);
+    }
+  }
+
+  shortTermLearning.sort((a, b) => {
+    const aDue = a.due ? new Date(a.due).getTime() : 0;
+    const bDue = b.due ? new Date(b.due).getTime() : 0;
+    return aDue - bDue;
+  });
+
+  const mixedRecent = shuffleQueueItems(recentMature);
+  const mixedOlder = shuffleQueueItems(olderMature);
+  const balancedMature = mixReviewsAndNewCards(mixedRecent, mixedOlder, 1);
+
+  return [...shortTermLearning, ...balancedMature];
+}
+
+/**
+ * Proporción adaptativa de repasos por cada tarjeta nueva:
+ * - 1:1 en carga normal (< 20 repasos vencidos) para dar variedad real en sesiones cortas.
+ * - 2:1 únicamente cuando hay un acumulado grande (>= 20 repasos vencidos).
+ */
+export function getBalancedReviewsPerNew(dueReviewsCount: number): number {
+  return dueReviewsCount >= 20 ? 2 : 1;
+}
+
+/**
  * Intercala tarjetas de Repaso vencidas y tarjetas Nuevas siguiendo una proporción equilibrada
- * (por defecto 3 de Repaso por cada 1 Nueva: patrón 3:1).
+ * (1:1 por defecto o 2:1 cuando hay acumulado alto de repasos).
  * Cuando una de las dos listas se agota, añade el resto de la otra lista.
  */
 export function mixReviewsAndNewCards<T>(
   dueReviewCards: T[],
   newCards: T[],
-  reviewsPerNew: number = 3
+  reviewsPerNew: number = 1
 ): T[] {
   if (dueReviewCards.length === 0) return [...newCards];
   if (newCards.length === 0) return [...dueReviewCards];
@@ -310,8 +388,9 @@ export function mixReviewsAndNewCards<T>(
 }
 
 /**
- * Filtra las tarjetas elegibles hoy, prioriza los repasos frescos del ciclo actual (hoy/ayer)
- * y construye una cola equilibrada 3:1 (3 Repasos vencidos por cada 1 tarjeta Nueva).
+ * Filtra las tarjetas elegibles hoy, mantiene prioridad a pasos cortos de aprendizaje/reaprendizaje,
+ * evita el monopolio de un mismo grupo de repasos recientes, da variedad a las tarjetas nuevas
+ * y construye una cola equilibrada (1:1 en carga normal, 2:1 si hay >= 20 repasos vencidos).
  */
 export function sortStudyQueuePrioritizingReviews<
   T extends FSRSCardInput & { created_at?: string }
@@ -331,17 +410,11 @@ export function sortStudyQueuePrioritizingReviews<
     }
   }
 
-  dueReviewCards.sort((a, b) => compareDueReviewsFreshFirst(a, b, now));
+  const orderedDueReviews = orderDueReviewCardsBalanced(dueReviewCards, now);
+  const variedNewCards = shuffleQueueItems(newCards);
+  const reviewsPerNew = getBalancedReviewsPerNew(orderedDueReviews.length);
 
-  newCards.sort((a, b) => {
-    const aSource = a.created_at || a.due;
-    const bSource = b.created_at || b.due;
-    const aTime = aSource ? new Date(aSource).getTime() : 0;
-    const bTime = bSource ? new Date(bSource).getTime() : 0;
-    return aTime - bTime;
-  });
-
-  return mixReviewsAndNewCards(dueReviewCards, newCards, 3);
+  return mixReviewsAndNewCards(orderedDueReviews, variedNewCards, reviewsPerNew);
 }
 
 /**

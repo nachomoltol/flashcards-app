@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import type { CardFormat } from '@/types/database';
 import { useLanguageStore } from '@/stores';
+import { buildMultipleChoiceDisplay } from '@/lib/multipleChoiceShuffle';
 import { Volume2, Check, X, Lightbulb } from 'lucide-react';
 
 export interface FormattedCardViewProps {
   cardId?: string;
   resetKey?: string | number;
+  shuffleSeed?: string | number | null;
   front: string;
   back: string;
   notes?: string | null;
@@ -268,6 +270,7 @@ export function parseBackContent(
 export function FormattedCardView({
   cardId,
   resetKey,
+  shuffleSeed,
   front,
   back,
   notes,
@@ -280,7 +283,7 @@ export function FormattedCardView({
 }: FormattedCardViewProps) {
   const { t, language } = useLanguageStore();
   // Clave síncrona de ámbito: evita arrastre o parpadeo de 1 frame al cambiar o reencolar tarjeta
-  const selectionScopeKey = `${cardId ?? ''}\0${front}\0${resetKey ?? ''}`;
+  const selectionScopeKey = `${cardId ?? ''}\0${front}\0${resetKey ?? ''}\0${shuffleSeed ?? ''}`;
   const [selectionState, setSelectionState] = useState<{
     scopeKey: string;
     option: string | null;
@@ -297,18 +300,23 @@ export function FormattedCardView({
       ? cardFormat
       : 'basic';
 
-  // Parser para Opción Múltiple
-  const { question, options } =
-    resolvedFormat === 'multiple_choice'
-      ? parseMultipleChoice(front)
-      : { question: front, options: [] };
+  // Parser y barajado determinista en presentación para Opción Múltiple (sin alterar BD)
+  const mcView = useMemo(() => {
+    if (resolvedFormat !== 'multiple_choice') return null;
+    const parsed = parseMultipleChoice(front);
+    return buildMultipleChoiceDisplay(parsed.question, parsed.options, back, shuffleSeed);
+  }, [resolvedFormat, front, back, shuffleSeed]);
+
+  const question = mcView ? mcView.question : front;
+  const displayOptions = mcView ? mcView.displayOptions : [];
+  const effectiveBack = mcView ? mcView.displayBack : back;
 
   // Parser para el reverso clínico (veredicto vs explicación detallada)
-  const parsedBack = parseBackContent(back, resolvedFormat);
+  const parsedBack = parseBackContent(effectiveBack, resolvedFormat);
 
-  // Identificar la clave correcta del Back (ej. "b) Respuesta" o "b")
-  const correctKeyMatch = back.match(/^\s*([a-dA-D])[.)\]\-:]/);
-  const correctKey = correctKeyMatch ? correctKeyMatch[1].toLowerCase() : null;
+  // Clave correcta coherente con el orden visual mostrado en pantalla
+  const correctDisplayKey = mcView ? mcView.correctDisplayKey : null;
+  const correctOriginalKey = mcView ? mcView.correctOriginalKey : null;
 
   // Analizar respuesta para Verdadero / Falso
   const isTrue = /^(verdadero|\*\*verdadero\*\*)/i.test(back.trim());
@@ -399,12 +407,13 @@ export function FormattedCardView({
         </div>
 
         {/* Renderizado específico para Opción Múltiple: Dibujar las 4 opciones */}
-        {resolvedFormat === 'multiple_choice' && options.length > 0 && (
+        {resolvedFormat === 'multiple_choice' && displayOptions.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 pt-1 sm:pt-2 transition-all duration-200">
-            {options.map((opt, index) => {
-              const letter = opt.key;
-              const isSelected = selectedOption === opt.key;
-              const isCorrect = correctKey === opt.key;
+            {displayOptions.map((opt, index) => {
+              const letter = opt.displayKey;
+              const isSelected = selectedOption === opt.displayKey;
+              const isCorrect =
+                correctOriginalKey !== null && opt.originalKey === correctOriginalKey;
 
               // Estilo dinámico según revelación y selección
               let cardStyles =
@@ -436,8 +445,8 @@ export function FormattedCardView({
                   disabled={!interactive || isRevealed}
                   onClick={(e) => {
                     (e.currentTarget as HTMLElement)?.blur();
-                    setSelectionState({ scopeKey: selectionScopeKey, option: opt.key });
-                    onOptionSelect?.(opt.key);
+                    setSelectionState({ scopeKey: selectionScopeKey, option: opt.displayKey });
+                    onOptionSelect?.(`${opt.displayKey}) ${opt.text}`);
                   }}
                   className={`${
                     isRevealed ? 'p-2 sm:p-2.5 min-h-[40px]' : 'p-2.5 sm:p-3.5 min-h-[40px] sm:min-h-[48px]'
@@ -448,7 +457,7 @@ export function FormattedCardView({
                       isRevealed ? 'w-5 h-5 sm:w-6 sm:h-6 text-[10px] sm:text-[11px]' : 'w-6 h-6 sm:w-7 sm:h-7 text-xs'
                     } rounded-lg flex items-center justify-center shrink-0 uppercase font-mono border transition-all ${badgeStyles}`}
                   >
-                    {opt.key}
+                    {opt.displayKey}
                   </span>
                   <div className="flex-1 min-w-0 pt-0.5 text-xs sm:text-sm font-medium leading-relaxed">
                     {opt.text}
@@ -530,9 +539,9 @@ export function FormattedCardView({
               {t('formatted_card.answer_heading', 'Respuesta / Justificación')}
             </span>
 
-            {resolvedFormat === 'multiple_choice' && correctKey && (
+            {resolvedFormat === 'multiple_choice' && correctDisplayKey && (
               <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/30 uppercase font-bold">
-                {t('formatted_card.correct_option', 'Opción Correcta: ({key})').replace('{key}', correctKey)}
+                {t('formatted_card.correct_option', 'Opción Correcta: ({key})').replace('{key}', correctDisplayKey)}
               </span>
             )}
           </div>
