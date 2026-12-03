@@ -539,6 +539,28 @@ export type Database = {
         }
         Returns: string
       }
+      get_user_decks_with_stats: {
+        Args: {
+          p_now?: string
+          p_end_of_local_day?: string | null
+        }
+        Returns: {
+          id: string
+          user_id: string
+          title: string
+          description: string | null
+          color: string | null
+          is_public: boolean
+          is_collaborative: boolean
+          created_at: string
+          updated_at: string
+          parent_id: string | null
+          is_folder: boolean
+          share_id: string | null
+          cards_count: number
+          due_count: number
+        }[]
+      }
       redeem_promo_code: {
         Args: {
           p_code: string

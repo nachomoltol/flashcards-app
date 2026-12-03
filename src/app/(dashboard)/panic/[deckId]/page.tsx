@@ -68,9 +68,9 @@ export default function PanicPage({ params }: PanicPageProps) {
   const [isAnswerRevealed, setIsAnswerRevealed] = useState(false);
   const [cardTurn, setCardTurn] = useState(0);
 
-  // Cargar el mazo y las tarjetas si aún no están cargados
+  // Cargar el mazo y las tarjetas si aún no están cargados (sin join duplicado en fetchDeckById)
   useEffect(() => {
-    fetchDeckById(deckId);
+    fetchDeckById(deckId, { skipCardsJoin: true });
     fetchCardsByDeck(deckId);
   }, [deckId, fetchDeckById, fetchCardsByDeck]);
 

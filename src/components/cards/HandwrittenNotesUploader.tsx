@@ -17,7 +17,7 @@ import {
 import { Capacitor } from '@capacitor/core';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { generateCardsFromNotesAction } from '@/app/actions/generateCardsFromNotes';
-import { useAuthStore, useCardStore, useDeckStore, useProModalStore, useLanguageStore } from '@/stores';
+import { useAuthStore, useCardStore, useProModalStore, useLanguageStore } from '@/stores';
 import { supabase } from '@/lib/supabase';
 import { checkUserGenerationQuota } from '@/lib/quotaGuard';
 import { getClientDeviceId } from '@/lib/deviceId';
@@ -121,7 +121,6 @@ export function HandwrittenNotesUploader({
 }: HandwrittenNotesUploaderProps) {
   const { user } = useAuthStore();
   const { fetchCardsByDeck } = useCardStore();
-  const { fetchDeckById } = useDeckStore();
   const { openProModal } = useProModalStore();
   const { language, t } = useLanguageStore();
   const isEn = language === 'en';
@@ -406,9 +405,8 @@ export function HandwrittenNotesUploader({
         return;
       }
 
-      // 3. Sincronizar datos locales del mazo
-      await fetchCardsByDeck(deckId);
-      await fetchDeckById(deckId);
+      // 3. Sincronizar tarjetas insertadas en servidor (y contadores del mazo en memoria) con 1 sola lectura
+      await fetchCardsByDeck(deckId, { force: true });
 
       setGeneratedCount(result.cards.length);
       setStatus('success');

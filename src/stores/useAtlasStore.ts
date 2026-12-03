@@ -4,15 +4,18 @@ import type { Database, AtlasBox, InteractiveImageRow } from '@/types/database';
 
 export type { AtlasBox, InteractiveImageRow };
 
+const ATLAS_CACHE_TTL_MS = 60_000;
+
 interface AtlasState {
   items: InteractiveImageRow[];
   atlasItems: InteractiveImageRow[];
   currentItem: InteractiveImageRow | null;
   isLoading: boolean;
   error: string | null;
+  lastFetchedAt: number | null;
 
   // Actions
-  fetchAtlasItems: () => Promise<void>;
+  fetchAtlasItems: (options?: { force?: boolean }) => Promise<void>;
   fetchAtlasItemById: (id: string) => Promise<InteractiveImageRow | null>;
   createAtlasItem: (payload: {
     title: string;
@@ -38,16 +41,30 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   currentItem: null,
   isLoading: false,
   error: null,
+  lastFetchedAt: null,
 
   reset: () => {
-    set({ items: [], atlasItems: [], currentItem: null, isLoading: false, error: null });
+    set({
+      items: [],
+      atlasItems: [],
+      currentItem: null,
+      isLoading: false,
+      error: null,
+      lastFetchedAt: null,
+    });
   },
 
   setCurrentItem: (item: InteractiveImageRow | null) => {
     set({ currentItem: item });
   },
 
-  fetchAtlasItems: async () => {
+  fetchAtlasItems: async (options) => {
+    const force = Boolean(options?.force);
+    const { lastFetchedAt } = get();
+    if (!force && lastFetchedAt !== null && Date.now() - lastFetchedAt < ATLAS_CACHE_TTL_MS) {
+      return;
+    }
+
     set({ isLoading: true, error: null });
     try {
       const { data, error } = await supabase
@@ -57,7 +74,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
       if (error) throw error;
       const list = (data as InteractiveImageRow[]) || [];
-      set({ items: list, atlasItems: list, isLoading: false });
+      set({ items: list, atlasItems: list, isLoading: false, lastFetchedAt: Date.now() });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al cargar atlas visuales';
       console.error('Error fetching atlas items:', err);

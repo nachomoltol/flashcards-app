@@ -193,8 +193,8 @@ export function DocumentUploader({
   onStepChange,
 }: DocumentUploaderProps) {
   const { user } = useAuthStore();
-  const { cards, createCardsBatch, fetchCardsByDeck } = useCardStore();
-  const { fetchDeckById, currentDeck } = useDeckStore();
+  const { cards, createCardsBatch } = useCardStore();
+  const { currentDeck } = useDeckStore();
   const { openProModal } = useProModalStore();
   const { language, t } = useLanguageStore();
   const isEn = language === 'en';
@@ -811,9 +811,7 @@ export function DocumentUploader({
         }
       }
 
-      // Sincronizar datos del mazo en local
-      await fetchCardsByDeck(deckId);
-      await fetchDeckById(deckId);
+      // createCardsBatch en useCardStore ya añadió las tarjetas y sincronizó los contadores del mazo en memoria
 
       // Notificación si el texto se agotó antes de alcanzar el tope solicitado
       if (generatedCards.length < cardCount) {

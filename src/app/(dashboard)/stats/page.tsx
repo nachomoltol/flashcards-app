@@ -7,9 +7,15 @@ import { toLocalDateString } from '@/lib/stats/streak';
 import type { Database } from '@/types/database';
 import { RefreshCw, ShieldCheck, Flame, CheckCircle2 } from 'lucide-react';
 
-type CardItem = Database['public']['Tables']['cards']['Row'];
-type ReviewItem = Database['public']['Tables']['reviews']['Row'];
-type DeckItem = Database['public']['Tables']['decks']['Row'];
+type CardItem = Pick<
+  Database['public']['Tables']['cards']['Row'],
+  'id' | 'state' | 'reps' | 'stability' | 'difficulty' | 'lapses'
+>;
+type ReviewItem = Pick<Database['public']['Tables']['reviews']['Row'], 'rating' | 'created_at'>;
+type DeckItem = Pick<Database['public']['Tables']['decks']['Row'], 'id'>;
+
+const STATS_CARD_COLUMNS = 'id, state, reps, stability, difficulty, lapses';
+const STATS_REVIEW_COLUMNS = 'rating, created_at';
 
 export default function StatsPage() {
   const { user, isLoading: authLoading } = useAuthStore();
@@ -26,11 +32,15 @@ export default function StatsPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const {
-        data: { user: currentUser },
-      } = await supabase.auth.getUser();
+      let currentUserId = user?.id || null;
+      if (!currentUserId) {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        currentUserId = session?.user?.id || null;
+      }
 
-      if (!currentUser) {
+      if (!currentUserId) {
         setCards([]);
         setReviews([]);
         setDecks([]);
@@ -38,14 +48,14 @@ export default function StatsPage() {
         return;
       }
 
-      // 1. Obtener los mazos del usuario actual
+      // 1. Obtener solo los IDs de los mazos del usuario actual (sin columnas pesadas)
       const { data: userDecks, error: decksErr } = await supabase
         .from('decks')
-        .select('*')
-        .eq('user_id', currentUser.id);
+        .select('id')
+        .eq('user_id', currentUserId);
 
       if (decksErr) throw decksErr;
-      const loadedDecks = userDecks || [];
+      const loadedDecks = (userDecks || []) as DeckItem[];
       setDecks(loadedDecks);
 
       if (loadedDecks.length === 0) {
@@ -56,7 +66,7 @@ export default function StatsPage() {
         return;
       }
 
-      // 2. Obtener solo las tarjetas pertenecientes a los mazos del usuario (con chunking para evitar desbordar la URL de PostgREST)
+      // 2. Obtener solo las columnas numéricas/FSRS de tarjetas (sin front, back ni notes)
       const deckIds = loadedDecks.map((d) => d.id);
       let loadedCards: CardItem[] = [];
 
@@ -64,23 +74,23 @@ export default function StatsPage() {
       if (deckIds.length <= DECK_CHUNK_SIZE) {
         const { data: userCards, error: cardsErr } = await supabase
           .from('cards')
-          .select('*')
+          .select(STATS_CARD_COLUMNS)
           .in('deck_id', deckIds);
 
         if (cardsErr) throw cardsErr;
-        loadedCards = userCards || [];
+        loadedCards = (userCards || []) as CardItem[];
       } else {
         const cardPromises = [];
         for (let i = 0; i < deckIds.length; i += DECK_CHUNK_SIZE) {
           const slice = deckIds.slice(i, i + DECK_CHUNK_SIZE);
           cardPromises.push(
-            supabase.from('cards').select('*').in('deck_id', slice)
+            supabase.from('cards').select(STATS_CARD_COLUMNS).in('deck_id', slice)
           );
         }
         const cardResults = await Promise.all(cardPromises);
         for (const res of cardResults) {
           if (res.error) throw res.error;
-          if (res.data) loadedCards.push(...res.data);
+          if (res.data) loadedCards.push(...(res.data as CardItem[]));
         }
       }
 
@@ -92,19 +102,19 @@ export default function StatsPage() {
         return;
       }
 
-      // 3. Obtener repasos del usuario (hasta 2500 registros para evitar el límite de 1000 filas de PostgREST)
+      // 3. Obtener solo rating y created_at de repasos del usuario (hasta 2500 registros)
       let loadedReviews: ReviewItem[] = [];
 
       // Consulta directa por user_id: previene URLs gigantes y HTTP 414 de PostgREST
       const { data: directReviews, error: directReviewsErr } = await supabase
         .from('reviews')
-        .select('*')
-        .eq('user_id', currentUser.id)
+        .select(STATS_REVIEW_COLUMNS)
+        .eq('user_id', currentUserId)
         .order('created_at', { ascending: false })
         .limit(2500);
 
       if (!directReviewsErr && directReviews && directReviews.length > 0) {
-        loadedReviews = directReviews;
+        loadedReviews = directReviews as ReviewItem[];
       } else {
         // Fallback por lotes de card_id (máx 100 por lote para no exceder URI) si la consulta por user_id falla o viene vacía
         const cardIds = loadedCards.map((c) => c.id);
@@ -116,7 +126,7 @@ export default function StatsPage() {
           reviewPromises.push(
             supabase
               .from('reviews')
-              .select('*')
+              .select(STATS_REVIEW_COLUMNS)
               .in('card_id', slice)
               .order('created_at', { ascending: false })
               .limit(500)
@@ -127,7 +137,7 @@ export default function StatsPage() {
         const combined: ReviewItem[] = [];
         for (const res of batchResults) {
           if (!res.error && res.data) {
-            combined.push(...res.data);
+            combined.push(...(res.data as ReviewItem[]));
           }
         }
         // Ordenar descendentemente y limitar a 2500
@@ -143,7 +153,7 @@ export default function StatsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [user?.id, t]);
 
   useEffect(() => {
     if (!authLoading) {

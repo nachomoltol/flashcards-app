@@ -5,6 +5,7 @@ import { useDeckStore } from './useDeckStore';
 import { useCardStore } from './useCardStore';
 import { useSettingsStore } from './useSettingsStore';
 import { useProfileStore } from './useProfileStore';
+import { useAtlasStore } from './useAtlasStore';
 
 interface AuthState {
   user: User | null;
@@ -41,6 +42,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           useCardStore.getState().reset();
           useSettingsStore.getState().reset();
           useProfileStore.getState().reset();
+          useAtlasStore.getState().reset();
         }
         set({ session: updatedSession, user: updatedSession?.user ?? null, isLoading: false });
       });
@@ -58,6 +60,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       useCardStore.getState().reset();
       useSettingsStore.getState().reset();
       useProfileStore.getState().reset();
+      useAtlasStore.getState().reset();
     }
     set({ session, user: session?.user ?? null, isLoading: false });
   },
@@ -74,5 +77,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     useCardStore.getState().reset();
     useSettingsStore.getState().reset();
     useProfileStore.getState().reset();
+    useAtlasStore.getState().reset();
   },
 }));

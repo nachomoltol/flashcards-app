@@ -192,7 +192,7 @@ function DecksViewContent() {
 
   useEffect(() => {
     if (!authLoading) {
-      fetchDecks();
+      fetchDecks({ userId: user?.id });
       fetchAtlasItems();
       if (user?.id) {
         fetchStreak(user.id);
@@ -454,8 +454,6 @@ function DecksViewContent() {
       setNewDescription('');
       setNewColor(isFolder ? '#f59e0b' : '#6366f1');
       handleCloseCreateModal();
-      // Re-consultar los mazos inmediatamente para garantizar reflejo en UI
-      await fetchDecks();
     }
   };
 
@@ -484,7 +482,6 @@ function DecksViewContent() {
 
     if (success) {
       setEditingDeck(null);
-      await fetchDecks();
     }
   };
 
@@ -520,8 +517,6 @@ function DecksViewContent() {
 
     if (success) {
       setMovingDeck(null);
-      // Recargar la vista para que el elemento desaparezca del nivel actual y se refleje en su nuevo destino
-      await fetchDecks();
     }
   };
 
@@ -671,7 +666,7 @@ function DecksViewContent() {
       {error && (
         <div className="order-2 p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-500 dark:text-rose-400 text-xs flex items-center justify-between animate-in fade-in">
           <span>{error}</span>
-          <button onClick={() => fetchDecks()} className="underline hover:text-rose-600 dark:hover:text-rose-300 font-medium ml-2">
+          <button onClick={() => fetchDecks({ force: true, userId: user?.id })} className="underline hover:text-rose-600 dark:hover:text-rose-300 font-medium ml-2">
             {t('common.retry', 'Reintentar')}
           </button>
         </div>

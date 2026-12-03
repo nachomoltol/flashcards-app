@@ -64,9 +64,9 @@ export default function ExamPage({ params }: ExamPageProps) {
   const flaggedCount = examCards.filter((c) => flagged.includes(c.id)).length;
   const unansweredCount = examCards.filter((c) => !answers[c.id] || answers[c.id].trim() === '').length;
 
-  // Cargar el mazo y tarjetas en modo SOLO LECTURA
+  // Cargar el mazo y tarjetas en modo SOLO LECTURA (sin join duplicado en fetchDeckById)
   useEffect(() => {
-    fetchDeckById(deckId);
+    fetchDeckById(deckId, { skipCardsJoin: true });
     fetchCardsByDeck(deckId);
   }, [deckId, fetchDeckById, fetchCardsByDeck]);
 

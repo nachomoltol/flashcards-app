@@ -90,40 +90,37 @@ export default function StudyPage({ params }: StudyPageProps) {
     }
   }, [isAnswerRevealed, currentIndex]);
 
-  // Consultar cantidad de repasos guardados hoy en este mazo desde Supabase
-  const fetchTodayReviewsCount = useCallback(async () => {
+  // Consultar cantidad de repasos guardados hoy en este mazo reutilizando los IDs ya cargados
+  const fetchTodayReviewsCount = useCallback(async (cardIds: string[]) => {
     try {
+      if (!cardIds || cardIds.length === 0) {
+        setReviewsTodayCount(0);
+        return;
+      }
+
       const startOfToday = new Date();
       startOfToday.setHours(0, 0, 0, 0);
 
-      const { data: deckCards } = await supabase
-        .from('cards')
-        .select('id')
-        .eq('deck_id', deckId);
+      const { count, error } = await supabase
+        .from('reviews')
+        .select('id', { count: 'exact', head: true })
+        .in('card_id', cardIds)
+        .gte('created_at', startOfToday.toISOString());
 
-      if (deckCards && deckCards.length > 0) {
-        const cardIds = deckCards.map((c) => c.id);
-        const { count, error } = await supabase
-          .from('reviews')
-          .select('*', { count: 'exact', head: true })
-          .in('card_id', cardIds)
-          .gte('created_at', startOfToday.toISOString());
-
-        if (!error && typeof count === 'number') {
-          setReviewsTodayCount(count);
-        }
+      if (!error && typeof count === 'number') {
+        setReviewsTodayCount(count);
       }
     } catch (err) {
       console.warn('Error al consultar repasos de hoy:', err);
     }
-  }, [deckId]);
+  }, []);
 
-  // Cargar datos reales de Supabase
+  // Cargar datos reales de Supabase (sin join duplicado en fetchDeckById ni 3.ª consulta a cards)
   useEffect(() => {
     fetchSettings();
-    fetchDeckById(deckId);
-    fetchTodayReviewsCount();
+    fetchDeckById(deckId, { skipCardsJoin: true });
     fetchCardsByDeck(deckId).then((loaded) => {
+      void fetchTodayReviewsCount(loaded.map((c) => c.id));
       // Cargar las tarjetas elegibles hoy priorizando siempre Repaso/Aprendizaje vencido antes que Nuevas
       const studyQueue = sortStudyQueuePrioritizingReviews(loaded, new Date());
       setQueue(studyQueue);
@@ -340,7 +337,6 @@ export default function StudyPage({ params }: StudyPageProps) {
       setIsCustomDaysOpen(false);
       setSelectedOptionForTutor(undefined);
       setIsAnswerRevealed(false);
-      fetchDeckById(deckId);
     }
   };
 

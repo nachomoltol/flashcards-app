@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { supabase } from '@/lib/supabase';
 import type { Database } from '@/types/database';
-import { isCardDueForStudy } from '@/lib/fsrs';
+import { getEndOfLocalDay, isCardDueForStudy } from '@/lib/fsrs';
 import { ensureQuickGuideDeck } from '@/lib/onboarding/seedGuideDeck';
 import { getValidClientSession } from '@/lib/supabase/clientSession';
 import { getClientDeviceId } from '@/lib/deviceId';
@@ -31,13 +31,34 @@ export interface CreateDeckOptions {
   parent_id?: string | null;
 }
 
+export interface FetchDecksOptions {
+  force?: boolean;
+  userId?: string | null;
+}
+
+export interface FetchDeckByIdOptions {
+  skipCardsJoin?: boolean;
+  force?: boolean;
+}
+
+const DECK_METADATA_COLUMNS =
+  'id, user_id, title, description, color, is_public, is_collaborative, created_at, updated_at, parent_id, is_folder, share_id';
+const DECKS_CACHE_TTL_MS = 60_000;
+
 interface DeckState {
   decks: DeckWithStats[];
   currentDeck: DeckWithStats | null;
   isLoading: boolean;
   error: string | null;
-  fetchDecks: () => Promise<void>;
-  fetchDeckById: (id: string) => Promise<DeckWithStats | null>;
+  lastFetchedAt: number | null;
+  lastFetchedUserId: string | null;
+  fetchDecks: (options?: FetchDecksOptions) => Promise<void>;
+  fetchDeckById: (id: string, options?: FetchDeckByIdOptions) => Promise<DeckWithStats | null>;
+  invalidateDecksCache: () => void;
+  syncDeckCardStats: (
+    deckId: string,
+    cards: Array<{ due?: string; state?: number; reps?: number; last_review?: string | null }>
+  ) => void;
   createDeck: (
     titleOrOptions: string | CreateDeckOptions,
     description?: string,
@@ -58,38 +79,123 @@ interface DeckWithCardsQuery extends DeckRow {
   cards: { id: string; due: string; state?: number; reps?: number; last_review?: string | null }[];
 }
 
+interface DeckStatsRpcRow {
+  id: string;
+  user_id: string;
+  title: string;
+  description: string | null;
+  color: string | null;
+  is_public: boolean;
+  is_collaborative: boolean;
+  created_at: string;
+  updated_at: string;
+  parent_id: string | null;
+  is_folder: boolean;
+  share_id: string | null;
+  cards_count: number;
+  due_count: number;
+}
+
 export const useDeckStore = create<DeckState>((set, get) => ({
   decks: [],
   currentDeck: null,
   isLoading: false,
   error: null,
+  lastFetchedAt: null,
+  lastFetchedUserId: null,
 
   reset: () => {
-    set({ decks: [], currentDeck: null, isLoading: false, error: null });
+    set({
+      decks: [],
+      currentDeck: null,
+      isLoading: false,
+      error: null,
+      lastFetchedAt: null,
+      lastFetchedUserId: null,
+    });
   },
 
-  fetchDecks: async () => {
+  invalidateDecksCache: () => {
+    set({ lastFetchedAt: null });
+  },
+
+  syncDeckCardStats: (deckId, cards) => {
+    if (!deckId) return;
+    const now = new Date();
+    const cardsCount = cards.length;
+    const dueCount = cards.filter((c) => isCardDueForStudy(c, now)).length;
+    set((state) => ({
+      decks: state.decks.map((d) => (d.id === deckId ? { ...d, cardsCount, dueCount } : d)),
+      currentDeck:
+        state.currentDeck?.id === deckId
+          ? { ...state.currentDeck, cardsCount, dueCount }
+          : state.currentDeck,
+    }));
+  },
+
+  fetchDecks: async (options) => {
+    const force = Boolean(options?.force);
+
+    // Resolver usuario desde memoria/sesión local sin disparar HTTP /auth/v1/user innecesario
+    let resolvedUserId = options?.userId || null;
+    let userMetadata: Record<string, unknown> | undefined;
+
+    if (!resolvedUserId) {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session?.user) {
+          resolvedUserId = session.user.id;
+          userMetadata = session.user.user_metadata as Record<string, unknown> | undefined;
+        }
+      } catch {
+        // Fallback abajo si getSession falla
+      }
+    }
+
+    if (!resolvedUserId) {
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (user) {
+          resolvedUserId = user.id;
+          userMetadata = user.user_metadata as Record<string, unknown> | undefined;
+        }
+      } catch {
+        // Silencioso
+      }
+    }
+
+    if (!resolvedUserId) {
+      set({ decks: [], isLoading: false, lastFetchedAt: null, lastFetchedUserId: null });
+      return;
+    }
+
+    const { lastFetchedAt, lastFetchedUserId, decks } = get();
+    if (
+      !force &&
+      lastFetchedUserId === resolvedUserId &&
+      lastFetchedAt !== null &&
+      Date.now() - lastFetchedAt < DECKS_CACHE_TTL_MS &&
+      decks.length > 0
+    ) {
+      return;
+    }
+
     set({ isLoading: true, error: null });
     try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user) {
-        set({ decks: [], isLoading: false });
-        return;
-      }
-
       // Asegurar que el nuevo usuario cuente con el mazo de demostración "Guía Rápida" y el tutorial de bienvenida
       try {
-        const seededKey = `flashcards_guide_seeded_${user.id}`;
-        const dismissedKey = `flashcards_guide_dismissed_${user.id}`;
+        const seededKey = `flashcards_guide_seeded_${resolvedUserId}`;
+        const dismissedKey = `flashcards_guide_dismissed_${resolvedUserId}`;
         const isDismissed =
           (typeof window !== 'undefined' &&
             (localStorage.getItem(dismissedKey) === 'true' ||
               localStorage.getItem('flashcards_guide_dismissed_global') === 'true')) ||
-          user.user_metadata?.guide_deck_dismissed === true ||
-          user.user_metadata?.tutorial_dismissed === true;
+          userMetadata?.guide_deck_dismissed === true ||
+          userMetadata?.tutorial_dismissed === true;
 
         if (isDismissed) {
           if (typeof window !== 'undefined') {
@@ -97,7 +203,7 @@ export const useDeckStore = create<DeckState>((set, get) => ({
             localStorage.setItem(seededKey, 'true');
           }
         } else if (typeof window !== 'undefined' && !localStorage.getItem(seededKey)) {
-          await ensureQuickGuideDeck(user.id);
+          await ensureQuickGuideDeck(resolvedUserId);
           localStorage.setItem(seededKey, 'true');
           try {
             localStorage.removeItem('flashcards_welcome_tutorial_seen');
@@ -108,23 +214,75 @@ export const useDeckStore = create<DeckState>((set, get) => ({
         console.warn('No se pudo verificar el mazo demo:', seedErr);
       }
 
+      const now = new Date();
+      const endOfLocalDayIso = getEndOfLocalDay(now).toISOString();
+
+      // Prioridad 2 Egress: usar RPC agregada en SQL (sin descargar filas de cards ni summary_guide)
+      const { data: rpcData, error: rpcError } = await supabase.rpc('get_user_decks_with_stats', {
+        p_now: now.toISOString(),
+        p_end_of_local_day: endOfLocalDayIso,
+      });
+
+      if (!rpcError && Array.isArray(rpcData)) {
+        const rawRows = rpcData as unknown as DeckStatsRpcRow[];
+        const childrenByParent = new Map<string, number>();
+        for (const row of rawRows) {
+          if (row.parent_id) {
+            childrenByParent.set(row.parent_id, (childrenByParent.get(row.parent_id) || 0) + 1);
+          }
+        }
+
+        const decksWithStats: DeckWithStats[] = rawRows.map((row) => ({
+          id: row.id,
+          user_id: row.user_id,
+          title: row.title,
+          description: row.description,
+          color: row.color,
+          is_public: Boolean(row.is_public),
+          is_collaborative: Boolean(row.is_collaborative),
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+          parent_id: row.parent_id || null,
+          is_folder: Boolean(row.is_folder),
+          share_id: row.share_id,
+          cardsCount: Number(row.cards_count) || 0,
+          dueCount: Number(row.due_count) || 0,
+          childrenCount: childrenByParent.get(row.id) || 0,
+        }));
+
+        set({
+          decks: decksWithStats,
+          isLoading: false,
+          lastFetchedAt: Date.now(),
+          lastFetchedUserId: resolvedUserId,
+        });
+        return;
+      }
+
+      if (rpcError) {
+        console.warn('[useDeckStore] Fallback a consulta estándar tras aviso en RPC get_user_decks_with_stats:', rpcError.message);
+      }
+
       const { data, error } = await supabase
         .from('decks')
-        .select('*, cards(id, due, state, reps, last_review)')
-        .eq('user_id', user.id)
+        .select(`${DECK_METADATA_COLUMNS}, cards(id, due, state, reps, last_review)`)
+        .eq('user_id', resolvedUserId)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
 
-      const now = new Date();
       const rawDecks = (data || []) as unknown as DeckWithCardsQuery[];
+      const childrenByParent = new Map<string, number>();
+      for (const d of rawDecks) {
+        if (d.parent_id) {
+          childrenByParent.set(d.parent_id, (childrenByParent.get(d.parent_id) || 0) + 1);
+        }
+      }
 
       const decksWithStats: DeckWithStats[] = rawDecks.map((deck) => {
         const cardsList = Array.isArray(deck.cards) ? deck.cards : [];
         const cardsCount = cardsList.length;
         const dueCount = cardsList.filter((c) => isCardDueForStudy(c, now)).length;
-        // Calcular la cantidad de elementos hijos que tiene si es carpeta o si otros mazos la referencian
-        const childrenCount = rawDecks.filter((d) => d.parent_id === deck.id).length;
         const deckCopy = { ...deck } as Record<string, unknown>;
         delete deckCopy.cards;
 
@@ -136,11 +294,16 @@ export const useDeckStore = create<DeckState>((set, get) => ({
           parent_id: deck.parent_id || null,
           cardsCount,
           dueCount,
-          childrenCount,
+          childrenCount: childrenByParent.get(deck.id) || 0,
         };
       });
 
-      set({ decks: decksWithStats, isLoading: false });
+      set({
+        decks: decksWithStats,
+        isLoading: false,
+        lastFetchedAt: Date.now(),
+        lastFetchedUserId: resolvedUserId,
+      });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al cargar los mazos';
       console.error('Error fetching decks:', err);
@@ -148,18 +311,62 @@ export const useDeckStore = create<DeckState>((set, get) => ({
     }
   },
 
-  fetchDeckById: async (id: string) => {
+  fetchDeckById: async (id: string, options) => {
     // Comprobación de resiliencia: si el ID no es válido, salir sin disparar consulta ni log
     if (!id || id === 'undefined' || id === 'null' || !id.trim()) {
       return null;
     }
 
+    const cleanId = id.trim();
+    const skipCardsJoin = Boolean(options?.skipCardsJoin);
+    const force = Boolean(options?.force);
+
+    if (!force && skipCardsJoin) {
+      const state = get();
+      if (state.currentDeck?.id === cleanId) {
+        return state.currentDeck;
+      }
+      const cachedInList = state.decks.find((d) => d.id === cleanId);
+      if (cachedInList) {
+        set({ currentDeck: cachedInList, isLoading: false, error: null });
+        return cachedInList;
+      }
+    }
+
     set({ isLoading: true, error: null });
     try {
+      if (skipCardsJoin) {
+        const { data, error } = await supabase
+          .from('decks')
+          .select(DECK_METADATA_COLUMNS)
+          .eq('id', cleanId)
+          .single();
+
+        if (error) throw error;
+
+        const rawDeck = data as unknown as DeckRow;
+        const existing =
+          get().currentDeck?.id === cleanId
+            ? get().currentDeck
+            : get().decks.find((d) => d.id === cleanId);
+
+        const deckWithStats: DeckWithStats = {
+          ...rawDeck,
+          is_folder: Boolean(rawDeck.is_folder || (rawDeck as unknown as Record<string, unknown>).isFolder),
+          parent_id: rawDeck.parent_id || null,
+          cardsCount: existing?.cardsCount ?? 0,
+          dueCount: existing?.dueCount ?? 0,
+          childrenCount: existing?.childrenCount,
+        };
+
+        set({ currentDeck: deckWithStats, isLoading: false });
+        return deckWithStats;
+      }
+
       const { data, error } = await supabase
         .from('decks')
-        .select('*, cards(id, due, state, reps, last_review)')
-        .eq('id', id.trim())
+        .select(`${DECK_METADATA_COLUMNS}, cards(id, due, state, reps, last_review)`)
+        .eq('id', cleanId)
         .single();
 
       if (error) throw error;
@@ -180,7 +387,11 @@ export const useDeckStore = create<DeckState>((set, get) => ({
         dueCount,
       };
 
-      set({ currentDeck: deckWithStats, isLoading: false });
+      set((state) => ({
+        currentDeck: deckWithStats,
+        decks: state.decks.map((d) => (d.id === cleanId ? { ...d, ...deckWithStats } : d)),
+        isLoading: false,
+      }));
       return deckWithStats;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al cargar el mazo';
@@ -228,9 +439,21 @@ export const useDeckStore = create<DeckState>((set, get) => ({
         finalParentId = parentId || null;
       }
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      let userId: string | undefined;
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        userId = session?.user?.id;
+      } catch {
+        // Fallback a getUser
+      }
+      if (!userId) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        userId = user?.id;
+      }
 
       const insertPayload: Database['public']['Tables']['decks']['Insert'] = {
         title: finalTitle.trim(),
@@ -238,15 +461,13 @@ export const useDeckStore = create<DeckState>((set, get) => ({
         color: finalColor,
         is_folder: Boolean(finalIsFolder),
         parent_id: finalParentId,
-        ...(user?.id ? { user_id: user.id } : {}),
+        ...(userId ? { user_id: userId } : {}),
       };
-
-      console.log("🚀 PAYLOAD HACIA SUPABASE:", insertPayload);
 
       const { data, error } = await supabase
         .from('decks')
         .insert(insertPayload)
-        .select()
+        .select(DECK_METADATA_COLUMNS)
         .single();
 
       if (error) {

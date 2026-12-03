@@ -67,34 +67,13 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
   const [postponeErrorCardId, setPostponeErrorCardId] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchDeckById(id);
+    fetchDeckById(id, { skipCardsJoin: true });
     fetchCardsByDeck(id);
   }, [id, fetchDeckById, fetchCardsByDeck]);
-
-  // Pre-emitir token firmado efímero para que la impresión móvil (_system Safari/Chrome) funcione en mazos privados sin fuga pública
-  useEffect(() => {
-    if (!id || !user?.id) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data } = await supabase.auth.getSession();
-        const grant = await createPrintGrantAction(id, 'exam', data?.session?.access_token);
-        if (!cancelled && grant.token) {
-          setExamPrintToken(grant.token);
-        }
-      } catch {
-        // Silencioso
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, user?.id]);
 
   const handleDeleteCard = async (cardId: string) => {
     if (confirm(t('deck_detail.confirm_delete_card'))) {
       await deleteCard(cardId);
-      fetchDeckById(id);
     }
   };
 
@@ -111,7 +90,6 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
         setPostponeErrorCardId(card.id);
         return;
       }
-      await fetchDeckById(id);
       setPostponeCardId(null);
     } finally {
       setIsPostponingCardId(null);
@@ -130,10 +108,10 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
   }, [cards, searchQuery]);
 
   const handleCardCreated = () => {
-    fetchDeckById(id);
+    // createCard en useCardStore ya sincroniza cardsCount y dueCount en memoria
   };
 
-  const handlePrintExam = () => {
+  const handlePrintExam = async () => {
     if (typeof window === 'undefined') return;
     const platform = detectPlatform();
     const isNativeMobile =
@@ -145,8 +123,21 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
       );
 
     if (isNativeMobile) {
-      const printUrl = examPrintToken
-        ? `https://www.flashmente.com/decks/${id}/print?pt=${encodeURIComponent(examPrintToken)}`
+      let tokenToUse = examPrintToken;
+      if (!tokenToUse && id && user?.id) {
+        try {
+          const { data } = await supabase.auth.getSession();
+          const grant = await createPrintGrantAction(id, 'exam', data?.session?.access_token);
+          if (grant.token) {
+            tokenToUse = grant.token;
+            setExamPrintToken(grant.token);
+          }
+        } catch {
+          // Silencioso
+        }
+      }
+      const printUrl = tokenToUse
+        ? `https://www.flashmente.com/decks/${id}/print?pt=${encodeURIComponent(tokenToUse)}`
         : `https://www.flashmente.com/decks/${id}/print`;
       window.open(printUrl, '_system');
     } else {
@@ -251,9 +242,6 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
         cardFormat: card.cardFormat,
       }));
       await createCardsBatch(id, cardsPayload);
-
-      await fetchCardsByDeck(id);
-      await fetchDeckById(id);
 
       // Rigor en advertencias: Solo cuando la lista troncal se vacíe matemáticamente o el material se agote
       const isExhausted =
@@ -972,7 +960,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
                 initialMeticulousPhase={isMeticulousPhase}
                 onMeticulousChange={setIsMeticulousPhase}
                 onSuccess={() => {
-                  fetchDeckById(id);
+                  // createCardsBatch en useCardStore ya sincroniza tarjetas y contadores del mazo
                 }}
                 onCancel={() => {
                   setIsAiModalOpen(false);
@@ -988,8 +976,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
               <HandwrittenNotesUploader
                 deckId={id}
                 onSuccess={() => {
-                  fetchDeckById(id);
-                  fetchCardsByDeck(id);
+                  // HandwrittenNotesUploader ya refrescó las tarjetas y sincronizó contadores del mazo
                   setIsAiModalOpen(false);
                 }}
                 onCancel={() => setIsAiModalOpen(false)}
@@ -1000,7 +987,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
                 initialMeticulousPhase={isMeticulousPhase}
                 onMeticulousChange={setIsMeticulousPhase}
                 onSuccess={() => {
-                  fetchDeckById(id);
+                  // createCardsBatch en useCardStore ya sincroniza tarjetas y contadores del mazo
                 }}
                 onCancel={() => setIsAiModalOpen(false)}
               />

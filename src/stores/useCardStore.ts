@@ -10,6 +10,13 @@ import {
 } from '@/lib/fsrs';
 import type { Database, CardFormat } from '@/types/database';
 import { useSettingsStore } from './useSettingsStore';
+import { useDeckStore } from './useDeckStore';
+
+const CARDS_CACHE_TTL_MS = 60_000;
+
+export interface FetchCardsOptions {
+  force?: boolean;
+}
 
 export type CardRow = Database['public']['Tables']['cards']['Row'] & {
   decks?: {
@@ -21,9 +28,11 @@ export type CardRow = Database['public']['Tables']['cards']['Row'] & {
 
 interface CardState {
   cards: CardRow[];
+  loadedDeckId: string | null;
+  lastLoadedAt: number | null;
   isLoading: boolean;
   error: string | null;
-  fetchCardsByDeck: (deckId: string) => Promise<CardRow[]>;
+  fetchCardsByDeck: (deckId: string, options?: FetchCardsOptions) => Promise<CardRow[]>;
   fetchCardsByDecks: (deckIds: string[], onlyDue?: boolean) => Promise<CardRow[]>;
   createCard: (
     deckId: string,
@@ -57,18 +66,35 @@ interface CardState {
   reset: () => void;
 }
 
-export const useCardStore = create<CardState>((set) => ({
+export const useCardStore = create<CardState>((set, get) => ({
   cards: [],
+  loadedDeckId: null,
+  lastLoadedAt: null,
   isLoading: false,
   error: null,
 
   reset: () => {
-    set({ cards: [], isLoading: false, error: null });
+    set({ cards: [], loadedDeckId: null, lastLoadedAt: null, isLoading: false, error: null });
   },
 
-  fetchCardsByDeck: async (deckId: string) => {
+  fetchCardsByDeck: async (deckId: string, options) => {
     if (!deckId || deckId === 'undefined' || deckId === 'null' || !deckId.trim()) {
       return [];
+    }
+
+    const cleanId = deckId.trim();
+    const force = Boolean(options?.force);
+    const { loadedDeckId, lastLoadedAt, cards } = get();
+
+    // Prioridad 3 Egress: reutilizar las tarjetas ya cargadas para este mismo mazo dentro del TTL
+    if (
+      !force &&
+      loadedDeckId === cleanId &&
+      lastLoadedAt !== null &&
+      Date.now() - lastLoadedAt < CARDS_CACHE_TTL_MS
+    ) {
+      useDeckStore.getState().syncDeckCardStats(cleanId, cards);
+      return cards;
     }
 
     set({ isLoading: true, error: null });
@@ -76,13 +102,19 @@ export const useCardStore = create<CardState>((set) => ({
       const { data, error } = await supabase
         .from('cards')
         .select('*')
-        .eq('deck_id', deckId.trim())
+        .eq('deck_id', cleanId)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
 
       const loadedCards = data || [];
-      set({ cards: loadedCards, isLoading: false });
+      set({
+        cards: loadedCards,
+        loadedDeckId: cleanId,
+        lastLoadedAt: Date.now(),
+        isLoading: false,
+      });
+      useDeckStore.getState().syncDeckCardStats(cleanId, loadedCards);
       return loadedCards;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al cargar las tarjetas';
@@ -102,7 +134,7 @@ export const useCardStore = create<CardState>((set) => ({
 
   fetchCardsByDecks: async (deckIds: string[], onlyDue: boolean = true) => {
     if (!deckIds || deckIds.length === 0) {
-      set({ cards: [], isLoading: false, error: null });
+      set({ cards: [], loadedDeckId: null, lastLoadedAt: null, isLoading: false, error: null });
       return [];
     }
 
@@ -132,7 +164,12 @@ export const useCardStore = create<CardState>((set) => ({
         includeFuture: !onlyDue,
       });
 
-      set({ cards: interleavedCards, isLoading: false });
+      set({
+        cards: interleavedCards,
+        loadedDeckId: null,
+        lastLoadedAt: null,
+        isLoading: false,
+      });
       return interleavedCards;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al cargar las tarjetas de los mazos seleccionados';
@@ -177,10 +214,19 @@ export const useCardStore = create<CardState>((set) => ({
 
       if (error) throw error;
 
-      set((state) => ({
-        cards: [data, ...state.cards],
-        isLoading: false,
-      }));
+      set((state) => {
+        const nextCards = [data, ...state.cards];
+        if (state.loadedDeckId === deckId) {
+          useDeckStore.getState().syncDeckCardStats(deckId, nextCards);
+        } else {
+          useDeckStore.getState().invalidateDecksCache();
+        }
+        return {
+          cards: nextCards,
+          lastLoadedAt: state.loadedDeckId === deckId ? Date.now() : state.lastLoadedAt,
+          isLoading: false,
+        };
+      });
 
       return data;
     } catch (err: unknown) {
@@ -224,10 +270,19 @@ export const useCardStore = create<CardState>((set) => ({
       if (error) throw error;
 
       const insertedCards = (data || []) as CardRow[];
-      set((state) => ({
-        cards: [...insertedCards, ...state.cards],
-        isLoading: false,
-      }));
+      set((state) => {
+        const nextCards = [...insertedCards, ...state.cards];
+        if (state.loadedDeckId === deckId) {
+          useDeckStore.getState().syncDeckCardStats(deckId, nextCards);
+        } else {
+          useDeckStore.getState().invalidateDecksCache();
+        }
+        return {
+          cards: nextCards,
+          lastLoadedAt: state.loadedDeckId === deckId ? Date.now() : state.lastLoadedAt,
+          isLoading: false,
+        };
+      });
 
       return insertedCards;
     } catch (err: unknown) {
@@ -243,9 +298,19 @@ export const useCardStore = create<CardState>((set) => ({
       const { error } = await supabase.from('cards').delete().eq('id', cardId);
       if (error) throw error;
 
-      set((state) => ({
-        cards: state.cards.filter((c) => c.id !== cardId),
-      }));
+      set((state) => {
+        const targetCard = state.cards.find((c) => c.id === cardId);
+        const nextCards = state.cards.filter((c) => c.id !== cardId);
+        if (targetCard?.deck_id && state.loadedDeckId === targetCard.deck_id) {
+          useDeckStore.getState().syncDeckCardStats(targetCard.deck_id, nextCards);
+        } else {
+          useDeckStore.getState().invalidateDecksCache();
+        }
+        return {
+          cards: nextCards,
+          lastLoadedAt: state.loadedDeckId ? Date.now() : state.lastLoadedAt,
+        };
+      });
       return true;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error al eliminar la tarjeta';
@@ -268,6 +333,7 @@ export const useCardStore = create<CardState>((set) => ({
 
       set((state) => ({
         cards: state.cards.map((c) => (c.id === cardId ? data : c)),
+        lastLoadedAt: state.loadedDeckId ? Date.now() : state.lastLoadedAt,
       }));
 
       return data;
@@ -307,14 +373,24 @@ export const useCardStore = create<CardState>((set) => ({
 
       if (updateErr) throw updateErr;
 
-      // 2. Insertar log de revisión en Supabase
-      const {
-        data: { user: currentUser },
-      } = await supabase.auth.getUser();
+      // 2. Insertar log de revisión en Supabase (usando sesión local para evitar HTTP /auth/v1/user en cada tarjeta)
+      let currentUserId: string | undefined;
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        currentUserId = session?.user?.id;
+      } catch {}
+      if (!currentUserId) {
+        const {
+          data: { user: currentUser },
+        } = await supabase.auth.getUser();
+        currentUserId = currentUser?.id;
+      }
 
       const { error: reviewErr } = await supabase.from('reviews').insert({
         card_id: card.id,
-        user_id: currentUser?.id,
+        user_id: currentUserId,
         rating: reviewLog.rating,
         state: reviewLog.state,
         stability: reviewLog.stability,
@@ -326,10 +402,19 @@ export const useCardStore = create<CardState>((set) => ({
         console.warn('Advertencia al registrar review log:', reviewErr);
       }
 
-      // 3. Actualizar store local
-      set((state) => ({
-        cards: state.cards.map((c) => (c.id === card.id ? updatedCard : c)),
-      }));
+      // 3. Actualizar store local y sincronizar contadores del mazo en memoria
+      set((state) => {
+        const nextCards = state.cards.map((c) => (c.id === card.id ? updatedCard : c));
+        if (card.deck_id && state.loadedDeckId === card.deck_id) {
+          useDeckStore.getState().syncDeckCardStats(card.deck_id, nextCards);
+        } else {
+          useDeckStore.getState().invalidateDecksCache();
+        }
+        return {
+          cards: nextCards,
+          lastLoadedAt: state.loadedDeckId ? Date.now() : state.lastLoadedAt,
+        };
+      });
 
       return {
         updatedCard,
@@ -364,13 +449,23 @@ export const useCardStore = create<CardState>((set) => ({
 
       if (updateErr) throw updateErr;
 
-      const {
-        data: { user: currentUser },
-      } = await supabase.auth.getUser();
+      let currentUserId: string | undefined;
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        currentUserId = session?.user?.id;
+      } catch {}
+      if (!currentUserId) {
+        const {
+          data: { user: currentUser },
+        } = await supabase.auth.getUser();
+        currentUserId = currentUser?.id;
+      }
 
       const { error: reviewErr } = await supabase.from('reviews').insert({
         card_id: card.id,
-        user_id: currentUser?.id,
+        user_id: currentUserId,
         rating: reviewLog.rating,
         state: reviewLog.state,
         stability: reviewLog.stability,
@@ -382,9 +477,18 @@ export const useCardStore = create<CardState>((set) => ({
         console.warn('Advertencia al registrar custom review log:', reviewErr);
       }
 
-      set((state) => ({
-        cards: state.cards.map((c) => (c.id === card.id ? updatedCard : c)),
-      }));
+      set((state) => {
+        const nextCards = state.cards.map((c) => (c.id === card.id ? updatedCard : c));
+        if (card.deck_id && state.loadedDeckId === card.deck_id) {
+          useDeckStore.getState().syncDeckCardStats(card.deck_id, nextCards);
+        } else {
+          useDeckStore.getState().invalidateDecksCache();
+        }
+        return {
+          cards: nextCards,
+          lastLoadedAt: state.loadedDeckId ? Date.now() : state.lastLoadedAt,
+        };
+      });
 
       return {
         updatedCard,

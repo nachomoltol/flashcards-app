@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useAuthStore, useCardStore, useDeckStore, useProModalStore, useLanguageStore } from '@/stores';
+import { useAuthStore, useCardStore, useProModalStore, useLanguageStore } from '@/stores';
 import { supabase } from '@/lib/supabase';
 import { generateCardsFromUrlAction } from '@/app/actions/generateCards';
 import { checkUserGenerationQuota } from '@/lib/quotaGuard';
@@ -26,8 +26,7 @@ export function UrlCardGenerator({
   onMeticulousChange,
 }: UrlCardGeneratorProps) {
   const { user } = useAuthStore();
-  const { cards, createCardsBatch, fetchCardsByDeck } = useCardStore();
-  const { fetchDeckById } = useDeckStore();
+  const { cards, createCardsBatch } = useCardStore();
   const { openProModal } = useProModalStore();
   const { language, t } = useLanguageStore();
   const platform = usePlatform();
@@ -215,10 +214,7 @@ export function UrlCardGenerator({
       setSuccessCount(savedCount);
       setStatus('success');
 
-      // Actualizar mazo y llamar callback
-      await fetchDeckById(deckId);
-      await fetchCardsByDeck(deckId);
-
+      // createCardsBatch ya actualizó tarjetas y contadores del mazo en memoria; solo notificar callback
       if (onSuccess) {
         onSuccess(savedCount);
       }

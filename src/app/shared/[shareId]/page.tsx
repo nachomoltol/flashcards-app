@@ -10,7 +10,7 @@ import { getValidClientSession } from '@/lib/supabase/clientSession';
 import { getClientDeviceId } from '@/lib/deviceId';
 import { detectPlatform } from '@/lib/platform';
 import { preloadRewardedAd } from '@/lib/admob';
-import { useAuthStore, useLanguageStore } from '@/stores';
+import { useAuthStore, useDeckStore, useLanguageStore } from '@/stores';
 import { importSharedDeck } from '@/app/actions/importSharedDeck';
 import {
   getSharedDeckPreviewAction,
@@ -248,6 +248,8 @@ export default function SharedDeckPage({ params }: SharedDeckPageProps) {
         return;
       }
 
+      // Invalidar caché local de mazos para que al volver a Inicio aparezca el mazo recién importado
+      useDeckStore.getState().invalidateDecksCache();
       // Redirigir al usuario al nuevo mazo importado
       router.push(`/decks/${result.newDeckId}`);
     } catch (err: unknown) {
