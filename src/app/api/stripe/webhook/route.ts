@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { stripe } from '@/lib/stripe';
-import { supabase } from '@/lib/supabase';
+import { createClient } from '@supabase/supabase-js';
+
+function logDbError(result: { error: unknown }, context: string) {
+  if (result.error) {
+    console.error(`Webhook de Stripe: error de base de datos en ${context}:`, result.error);
+  }
+}
 
 export async function POST(req: NextRequest) {
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -35,6 +41,21 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+
+  // Cliente con clave de servicio: el webhook no tiene sesión de usuario, así que
+  // con la clave anónima las políticas de seguridad (RLS) bloquearían las escrituras.
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceRoleKey) {
+    console.error('Webhook de Stripe: faltan NEXT_PUBLIC_SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY.');
+    return NextResponse.json(
+      { error: 'Configuración de Supabase incompleta en el servidor.' },
+      { status: 500 }
+    );
+  }
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
 
   try {
     switch (event.type) {
@@ -82,7 +103,8 @@ export async function POST(req: NextRequest) {
           }
 
           // Persistir columnas de vigencia y estado en api_limits (reinicio a 0 generaciones)
-          await supabase
+          logDbError(
+            await supabase
             .from('api_limits')
             .update({
               tier: 'pro',
@@ -93,7 +115,9 @@ export async function POST(req: NextRequest) {
               subscription_status: subscriptionStatus,
               updated_at: new Date().toISOString(),
             })
-            .eq('user_id', userId);
+            .eq('user_id', userId),
+            'api_limits.update #1'
+          );
 
           console.log(`✅ Usuario ${userId} ascendido a nivel PRO tras checkout exitoso (Vence: ${currentPeriodEnd || 'N/A'}).`);
         } else {
@@ -160,7 +184,8 @@ export async function POST(req: NextRequest) {
           }
 
           // Persistir current_period_end y subscription_status de forma garantizada
-          await supabase
+          logDbError(
+            await supabase
             .from('api_limits')
             .update({
               tier: 'pro',
@@ -171,7 +196,9 @@ export async function POST(req: NextRequest) {
               subscription_status: subscriptionStatus,
               updated_at: new Date().toISOString(),
             })
-            .eq('user_id', userId);
+            .eq('user_id', userId),
+            'api_limits.update #2'
+          );
 
           console.log(`✅ Usuario ${userId} confirmado como PRO tras invoice.paid (Vence: ${currentPeriodEnd || 'N/A'}).`);
         } else if (subscriptionId || customerId) {
@@ -246,14 +273,17 @@ export async function POST(req: NextRequest) {
         const finalStatus = isExhausted ? (subStatus === 'active' ? 'unpaid' : subStatus) : 'past_due';
 
         if (userId) {
-          await supabase
+          logDbError(
+            await supabase
             .from('api_limits')
             .update({
               tier: targetTier,
               subscription_status: finalStatus,
               updated_at: new Date().toISOString(),
             })
-            .eq('user_id', userId);
+            .eq('user_id', userId),
+            'api_limits.update #3'
+          );
 
           console.log(`⚠️ invoice.payment_failed procesado para usuario ${userId}: status=${finalStatus}, tier=${targetTier}`);
         } else if (subscriptionId || customerId) {
@@ -261,14 +291,20 @@ export async function POST(req: NextRequest) {
             ? `stripe_subscription_id.eq.${subscriptionId}`
             : `stripe_customer_id.eq.${customerId}`;
 
-          await supabase
+          logDbError(
+
+            await supabase
             .from('api_limits')
             .update({
               tier: targetTier,
               subscription_status: finalStatus,
               updated_at: new Date().toISOString(),
             })
-            .or(filter);
+            .or(filter),
+
+            'api_limits.update #4'
+
+          );
         }
         break;
       }
@@ -297,7 +333,8 @@ export async function POST(req: NextRequest) {
         const tier = isTerminated ? 'free' : 'pro';
 
         if (userId) {
-          await supabase
+          logDbError(
+            await supabase
             .from('api_limits')
             .update({
               tier,
@@ -305,7 +342,9 @@ export async function POST(req: NextRequest) {
               current_period_end: currentPeriodEnd,
               updated_at: new Date().toISOString(),
             })
-            .eq('user_id', userId);
+            .eq('user_id', userId),
+            'api_limits.update #5'
+          );
 
           console.log(`ℹ️ customer.subscription.updated para usuario ${userId}: status=${status}, tier=${tier}`);
         } else if (subId || customerId) {
@@ -313,7 +352,9 @@ export async function POST(req: NextRequest) {
             ? `stripe_subscription_id.eq.${subId}`
             : `stripe_customer_id.eq.${customerId}`;
 
-          await supabase
+          logDbError(
+
+            await supabase
             .from('api_limits')
             .update({
               tier,
@@ -321,7 +362,11 @@ export async function POST(req: NextRequest) {
               current_period_end: currentPeriodEnd,
               updated_at: new Date().toISOString(),
             })
-            .or(filter);
+            .or(filter),
+
+            'api_limits.update #6'
+
+          );
         }
         break;
       }
@@ -349,14 +394,20 @@ export async function POST(req: NextRequest) {
             console.error('Error al revertir tier a "free" para usuario:', error);
           }
 
-          await supabase
+          logDbError(
+
+            await supabase
             .from('api_limits')
             .update({
               tier: 'free',
               subscription_status: 'canceled',
               updated_at: new Date().toISOString(),
             })
-            .eq('user_id', userId);
+            .eq('user_id', userId),
+
+            'api_limits.update #7'
+
+          );
 
           console.log(`ℹ️ Usuario ${userId} revertido a tier FREE por cancelación definitiva de suscripción.`);
         } else {
@@ -375,14 +426,20 @@ export async function POST(req: NextRequest) {
             ? `stripe_subscription_id.eq.${subId}`
             : `stripe_customer_id.eq.${customerId}`;
 
-          await supabase
+          logDbError(
+
+            await supabase
             .from('api_limits')
             .update({
               tier: 'free',
               subscription_status: 'canceled',
               updated_at: new Date().toISOString(),
             })
-            .or(filter);
+            .or(filter),
+
+            'api_limits.update #8'
+
+          );
 
           console.log(`ℹ️ Suscripción ${subId} revertida a nivel FREE en Supabase.`);
         }
