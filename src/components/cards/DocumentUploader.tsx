@@ -209,6 +209,8 @@ export function DocumentUploader({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [cardFormat, setCardFormat] = useState<CardFormat>('multiple_choice');
   const [cardCount, setCardCount] = useState<number>(10);
+  // Cantidad elegida por el usuario antes de pulsar "Ajustar a 10" (solo se usa 10 en el siguiente intento)
+  const adjustedFromCountRef = useRef<number | null>(null);
   const [isPracticalMode, setIsPracticalMode] = useState<boolean>(false);
   const [customPrompt, setCustomPrompt] = useState('');
   const [pageStart, setPageStart] = useState<string>('');
@@ -371,6 +373,7 @@ export function DocumentUploader({
 
   // Cancelación segura y asíncrona que aguarda la eliminación del archivo
   const handleSafeCancel = async () => {
+    adjustedFromCountRef.current = null;
     if (uploadedStorage?.storagePath) {
       await cleanupUploadedDocument(uploadedStorage.storagePath);
       setUploadedStorage(null);
@@ -754,10 +757,13 @@ export function DocumentUploader({
 
       // Validar si el rango ya fue completado de forma limpia (ej. fin de documento en páginas de repaso)
       if (result.rangeCompleted === true) {
-        setStatus('idle');
         setErrorMessage(null);
         setNextCursorPage(null);
         setMaterialExhaustedNotice(null);
+        setGeneratedCardsPreview([]);
+        setSuccessCount(0);
+        // Mostrar el panel final (con "Finalizar") en lugar de volver a ofrecer generar
+        setStatus('success');
         alert(result.message || '¡Rango completado! Se ha llegado al final de las páginas seleccionadas.');
         return;
       }
@@ -816,8 +822,18 @@ export function DocumentUploader({
 
       // createCardsBatch en useCardStore ya añadió las tarjetas y sincronizó los contadores del mazo en memoria
 
+      // ¿Queda más documento por analizar? (si no, se ha llegado al final del rango)
+      const parsedLimitEnd = pageEnd.trim() ? parseInt(pageEnd.trim(), 10) : undefined;
+      const activeLimitEnd =
+        parsedLimitEnd && !isNaN(parsedLimitEnd) ? parsedLimitEnd : (totalPagesForRun || undefined);
+      const hasNextBlock =
+        typeof result.nextCursorPage === 'number' &&
+        !(activeLimitEnd && result.nextCursorPage > activeLimitEnd);
+      const documentFinished = isPageable && !hasNextBlock;
+
       // Notificación si el texto se agotó antes de alcanzar el tope solicitado
-      if (generatedCards.length < cardCount) {
+      // (no aplica si simplemente se terminó el documento)
+      if (generatedCards.length < cardCount && !documentFinished) {
         setMaterialExhaustedNotice({
           generated: generatedCards.length,
           requested: cardCount,
@@ -827,8 +843,9 @@ export function DocumentUploader({
       }
 
       const isExhausted =
-        Boolean(result.core_exhausted) ||
-        (generatedCards.length < cardCount && generatedCards.length > 0);
+        !documentFinished &&
+        (Boolean(result.core_exhausted) ||
+          (generatedCards.length < cardCount && generatedCards.length > 0));
 
       if (isExhausted) {
         setIsMeticulousPhase(true);
@@ -839,16 +856,13 @@ export function DocumentUploader({
       setCoreExhausted(isExhausted);
       setSuccessCount(generatedCards.length);
 
-      if (typeof result.nextCursorPage === 'number') {
-        const parsedLimit = pageEnd.trim() ? parseInt(pageEnd.trim(), 10) : undefined;
-        const activeLimit = parsedLimit && !isNaN(parsedLimit) ? parsedLimit : (totalPagesForRun || undefined);
-        if (activeLimit && result.nextCursorPage > activeLimit) {
-          setNextCursorPage(null);
-        } else {
-          setNextCursorPage(result.nextCursorPage);
-        }
-      } else {
-        setNextCursorPage(null);
+      setNextCursorPage(hasNextBlock ? (result.nextCursorPage as number) : null);
+
+      // Tras un "Ajustar a 10" puntual, volver a la cantidad que eligió el usuario
+      if (adjustedFromCountRef.current !== null) {
+        const originalCount = adjustedFromCountRef.current;
+        adjustedFromCountRef.current = null;
+        setCardCount((prev) => (prev === 10 ? originalCount : prev));
       }
 
       setStatus('success');
@@ -865,6 +879,11 @@ export function DocumentUploader({
   };
 
   const handleReset = () => {
+    if (adjustedFromCountRef.current !== null) {
+      const originalCount = adjustedFromCountRef.current;
+      adjustedFromCountRef.current = null;
+      setCardCount(originalCount);
+    }
     setCurrentStep(1);
     setSelectedFile(null);
     setPdfTotalPages(null);
@@ -1138,19 +1157,38 @@ export function DocumentUploader({
               {errorMessage}
             </div>
           </div>
-          {cardCount > 10 && (
-            <button
-              type="button"
-              onClick={() => {
-                setCardCount(10);
-                setErrorMessage(null);
-              }}
-              className="shrink-0 self-end sm:self-center px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300 dark:bg-rose-500/20 dark:hover:bg-rose-500/30 dark:text-rose-200 dark:border-rose-500/40 text-xs font-semibold transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
-            >
-              <span>⚡</span>
-              <span>Ajustar a 10 tarjetas</span>
-            </button>
-          )}
+          <div className="shrink-0 self-end sm:self-center flex flex-wrap items-center gap-2">
+            {currentStep === 4 && selectedFile && status === 'idle' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMessage(null);
+                  handleProcessDocument();
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-900 border border-rose-300 dark:bg-transparent dark:hover:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/40 text-xs font-semibold transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>🔄</span>
+                <span>{t('ai_uploader.retry_same_btn', 'Reintentar con el mismo número')}</span>
+              </button>
+            )}
+            {cardCount > 10 && (
+              <button
+                type="button"
+                onClick={() => {
+                  // Solo el siguiente intento usa 10; después se restaura la cantidad elegida
+                  if (adjustedFromCountRef.current === null) {
+                    adjustedFromCountRef.current = cardCount;
+                  }
+                  setCardCount(10);
+                  setErrorMessage(null);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300 dark:bg-rose-500/20 dark:hover:bg-rose-500/30 dark:text-rose-200 dark:border-rose-500/40 text-xs font-semibold transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>⚡</span>
+                <span>{t('ai_uploader.adjust_to_10_btn', 'Ajustar a 10 tarjetas (solo este intento)')}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1237,6 +1275,21 @@ export function DocumentUploader({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M5 5l7 7-7 7" />
                 </svg>
                 <span>Continuar extrayendo (Retomar desde pág. {nextCursorPage}{activeRunEndPage ? ` de ${activeRunEndPage}` : ''})</span>
+              </button>
+            ) : isPageableDoc ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onCancel) {
+                    handleSafeCancel();
+                  } else {
+                    handleReset();
+                  }
+                }}
+                className="px-4 py-2 text-xs rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold shadow-md shadow-emerald-600/30 transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                <span>✔</span>
+                <span>{t('ai_uploader.finish_btn', 'Finalizar')}</span>
               </button>
             ) : (
               <button
