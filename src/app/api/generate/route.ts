@@ -14,7 +14,15 @@ export async function POST(req: NextRequest) {
     const headerDeviceId = req.headers.get('x-device-id') || undefined;
     const deviceId = (typeof body.deviceId === 'string' ? body.deviceId : undefined) || headerDeviceId;
 
+    const authHeader = req.headers.get('authorization') || '';
+    const bearerToken = /^Bearer\s+(.+)$/i.exec(authHeader)?.[1]?.trim();
+    const accessToken =
+      bearerToken || (typeof body.accessToken === 'string' ? body.accessToken : undefined);
+
     if (body.documentInput) {
+      // La identidad se obtiene solo del token/sesión verificados, nunca del userId del cuerpo
+      delete body.documentInput.userId;
+      body.documentInput.accessToken = accessToken;
       if (!body.documentInput.deviceId && deviceId) {
         body.documentInput.deviceId = deviceId;
       }
@@ -35,14 +43,15 @@ export async function POST(req: NextRequest) {
       body.cardCount,
       body.deckId || body.customPrompt,
       body.existingQuestions,
-      body.userId,
+      undefined,
       body.language,
       body.coreExhaustedPrevious,
       body.pedagogicalMode,
       body.docenteFormat,
       body.targetAudience,
       body.isPracticalMode || false,
-      deviceId
+      deviceId,
+      accessToken
     );
 
     return NextResponse.json(result);

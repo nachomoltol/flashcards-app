@@ -171,26 +171,8 @@ async function resolveUserId(
     }
   }
 
-  // 3. Fallback controlado por propietario del mazo
-  if (deckId) {
-    try {
-      const { data, error } = await supabase.rpc('get_deck_owner', {
-        p_deck_id: deckId,
-      });
-      if (!error && data) {
-        if (!explicitUserId || explicitUserId.trim() === data) {
-          return data;
-        }
-      }
-    } catch (err) {
-      console.warn('Advertencia al consultar get_deck_owner:', err);
-    }
-  }
-
-  if (explicitUserId && explicitUserId.trim()) {
-    return explicitUserId.trim();
-  }
-
+  // Sin sesión ni token verificados: no se acepta el userId del cliente ni el propietario del mazo
+  void deckId;
   return null;
 }
 

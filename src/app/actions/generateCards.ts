@@ -9,6 +9,7 @@ import { PDFDocument } from 'pdf-lib';
 import { YoutubeTranscript } from 'youtube-transcript';
 import { createClient } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
+import { resolveServerAuthContext } from '@/lib/supabase/serverAuth';
 import { randomizeMultipleChoiceCard, stripOptionPrefix, sanitizeCardFrontText } from '@/lib/cardUtils';
 import { deduplicateCandidateCards } from '@/lib/cardDeduplication';
 import { generateExhaustiveSummaryFromRawText } from '@/app/actions/generateDeckSummary';
@@ -1317,59 +1318,25 @@ GENERA ABSOLUTAMENTE TODO EL CONTENIDO (preguntas, respuestas, opciones y explic
 }
 
 /**
- * Resuelve el ID de usuario activo para control de cuotas:
- * 1. Parámetro explícito userId pasado por el cliente
- * 2. Propietario del mazo mediante RPC SECURITY DEFINER get_deck_owner
- * 3. Propietario del mazo mediante consulta a la tabla decks
- * 4. Sesión activa en supabase.auth.getUser() si estuviera disponible
+ * Resuelve el ID de usuario para control de cuotas SOLO a partir de una identidad verificada:
+ * 1. Token JWT (accessToken) validado contra Supabase (apps nativas / WebView).
+ * 2. Sesión por cookies en el servidor.
+ * Nunca se fía de un userId enviado por el cliente ni del propietario del mazo:
+ * si se envía un userId que no coincide con el verificado, se ignora.
  */
-async function resolveUserId(deckId?: string, explicitUserId?: string): Promise<string | null> {
-  // 1. Si el cliente envía explicitUserId válido, usarlo directamente
-  if (explicitUserId && explicitUserId.trim()) {
-    return explicitUserId.trim();
+async function resolveUserId(
+  _deckId?: string,
+  explicitUserId?: string,
+  accessToken?: string
+): Promise<string | null> {
+  const auth = await resolveServerAuthContext(accessToken);
+  if (!auth.userId) {
+    return null;
   }
-
-  // 2. Propietario del mazo mediante RPC SECURITY DEFINER (omite bloqueos RLS del cliente anónimo)
-  if (deckId) {
-    try {
-      const { data, error } = await supabase.rpc('get_deck_owner', {
-        p_deck_id: deckId,
-      });
-      if (!error && data) {
-        return data;
-      }
-    } catch (err) {
-      console.warn('Advertencia al consultar get_deck_owner:', err);
-    }
+  if (explicitUserId && explicitUserId.trim() && explicitUserId.trim() !== auth.userId) {
+    console.warn('[generateCards] userId enviado no coincide con la identidad verificada; se ignora.');
   }
-
-  // 3. Fallback select en tabla decks
-  if (deckId) {
-    try {
-      const { data, error } = await supabase
-        .from('decks')
-        .select('user_id')
-        .eq('id', deckId)
-        .single();
-      if (!error && data?.user_id) {
-        return data.user_id;
-      }
-    } catch (err) {
-      console.warn('Advertencia no bloqueante al resolver user_id desde deck:', err);
-    }
-  }
-
-  // 4. Intentar sesión activa de Supabase
-  try {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user?.id) return user.id;
-  } catch {
-    // Silencioso
-  }
-
-  return null;
+  return auth.userId;
 }
 
 interface ApiLimitCheck {
@@ -1701,7 +1668,8 @@ export async function generateCardsAction(
   docenteFormat: DocenteFormat = 'mixed_test',
   targetAudience: TargetAudience = 'auto',
   isPracticalMode: boolean = false,
-  deviceId?: string
+  deviceId?: string,
+  accessToken?: string
 ): Promise<GenerateCardsResult> {
   const cleanTopic = topic.trim();
   if (!cleanTopic) {
@@ -1718,7 +1686,7 @@ export async function generateCardsAction(
   }
 
   // 0. Protección estricta de Cuotas API / Bypass VIP (sin bypass si no hay usuario resoluble)
-  const resolvedUserId = await resolveUserId(deckId, userId);
+  const resolvedUserId = await resolveUserId(deckId, userId, accessToken);
   if (!resolvedUserId) {
     console.warn('No se pudo resolver user_id para control de cuota. Sesión requerida.');
     return { success: false, error: 'AUTH_REQUIRED' };
@@ -2124,7 +2092,7 @@ export async function generateCardsFromDocumentAction(
   }
 
   // 0. Protección estricta de Cuotas API / Bypass VIP (sin bypass si no hay usuario resoluble)
-  const resolvedUserId = await resolveUserId(input.deckId, input.userId);
+  const resolvedUserId = await resolveUserId(input.deckId, input.userId, input.accessToken);
   if (!resolvedUserId) {
     console.warn('No se pudo resolver user_id para control de cuota en documento. Sesión requerida.');
     return { success: false, error: 'AUTH_REQUIRED' };
@@ -4174,7 +4142,7 @@ export async function generateCardsFromUrlAction(
   }
 
   // 0. Protección estricta de Cuotas API / Bypass VIP (sin bypass si no hay usuario resoluble)
-  const resolvedUserId = await resolveUserId(input.deckId, input.userId);
+  const resolvedUserId = await resolveUserId(input.deckId, input.userId, input.accessToken);
   if (!resolvedUserId) {
     console.warn('No se pudo resolver user_id para control de cuota en URL. Sesión requerida.');
     return { success: false, error: 'AUTH_REQUIRED' };

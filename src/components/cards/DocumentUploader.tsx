@@ -6,6 +6,7 @@ import { parseDocxIntoVirtualPages } from '@/lib/docxPagination';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore, useCardStore, useDeckStore, useProModalStore, useLanguageStore } from '@/stores';
 import { generateCardsFromDocumentAction } from '@/app/actions/generateCards';
+import { getValidClientSession } from '@/lib/supabase/clientSession';
 import { generateExhaustiveSummaryFromRawText } from '@/app/actions/generateDeckSummary';
 import { createPrintGrantAction } from '@/app/actions/getDeckForPrint';
 import { checkUserGenerationQuota } from '@/lib/quotaGuard';
@@ -712,9 +713,11 @@ export function DocumentUploader({
       let result: Awaited<ReturnType<typeof generateCardsFromDocumentAction>>;
       try {
         const clientDeviceId = await getClientDeviceId();
+        const { accessToken: genAccessToken } = await getValidClientSession();
         result = await generateCardsFromDocumentAction({
           deckId,
           userId: user?.id,
+          accessToken: genAccessToken,
           storagePath,
           signedUrl,
           mimeType: fileInfo.mime,
