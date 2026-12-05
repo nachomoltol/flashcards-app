@@ -9,6 +9,7 @@ import type { CardFormat, GeneratedCard } from '@/types/cards';
 import { FormattedCardView } from './FormattedCardView';
 import { usePlatform } from '@/lib/platform';
 import { getClientDeviceId } from '@/lib/deviceId';
+import { getValidClientSession } from '@/lib/supabase/clientSession';
 
 interface UrlCardGeneratorProps {
   deckId: string;
@@ -143,6 +144,7 @@ export function UrlCardGenerator({
       // Consultar historial de tarjetas existentes para Memoria Anti-Duplicados
       const existingCardsInDeck = cards.map((c) => c.front);
       const clientDeviceId = await getClientDeviceId();
+      const { accessToken } = await getValidClientSession();
 
       // Llamar al Server Action con el idioma activo y deviceId
       const result = await generateCardsFromUrlAction({
@@ -155,6 +157,7 @@ export function UrlCardGenerator({
         language,
         coreExhaustedPrevious: coreExhausted || isMeticulousPhase,
         deviceId: clientDeviceId,
+        accessToken,
       });
 
       if (!result.success || !result.cards) {

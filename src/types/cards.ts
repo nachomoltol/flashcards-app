@@ -40,6 +40,7 @@ export type TargetAudience = '9-11_years' | '12-14_years' | '15-17_years' | 'uni
 export interface MultimodalDocumentInput {
   deckId?: string;
   userId?: string;
+  accessToken?: string;
   storagePath: string;
   signedUrl?: string;
   mimeType: string;
@@ -67,6 +68,7 @@ export interface UrlCardInput {
   url: string;
   deckId?: string;
   userId?: string;
+  accessToken?: string;
   customPrompt?: string;
   focusInstruction?: string;
   cardFormat?: CardFormat;

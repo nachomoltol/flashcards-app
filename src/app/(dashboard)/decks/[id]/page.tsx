@@ -7,6 +7,7 @@ import { useDeckStore, useCardStore, useProModalStore, useAuthStore, useLanguage
 import { CardEditor, DocumentUploader, FormattedCardView, UrlCardGenerator, HandwrittenNotesUploader, InfoTooltip } from '@/components/cards';
 import { ShareDeckModal, QuickStudyGuideModal, StudyModesHelpModal, PrintExamSheet } from '@/components/decks';
 import { generateCardsAction } from '@/app/actions/generateCards';
+import { getValidClientSession } from '@/lib/supabase/clientSession';
 import { generateExhaustiveSummaryFromRawText } from '@/app/actions/generateDeckSummary';
 import { createPrintGrantAction } from '@/app/actions/getDeckForPrint';
 import { checkUserGenerationQuota } from '@/lib/quotaGuard';
@@ -201,6 +202,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
 
     const existingFronts = cards && cards.length > 0 ? cards.map((c) => c.front) : [];
     const clientDeviceId = await getClientDeviceId();
+    const { accessToken: genAccessToken } = await getValidClientSession();
     const result = await generateCardsAction(
       aiTopic.trim(),
       aiCardFormat,
@@ -214,7 +216,8 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
       'mixed_test',
       'auto',
       aiIsPracticalMode,
-      clientDeviceId
+      clientDeviceId,
+      genAccessToken
     );
 
     if (!result.success || !result.cards) {
