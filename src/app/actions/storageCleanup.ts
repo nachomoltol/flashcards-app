@@ -1,7 +1,7 @@
 'use server';
 
 import { createClient } from '@supabase/supabase-js';
-import { supabase } from '@/lib/supabase';
+import { resolveServerAuthContext } from '@/lib/supabase/serverAuth';
 
 function getStorageAdminClient() {
   const supabaseUrl =
@@ -27,7 +27,10 @@ function getStorageAdminClient() {
  * Elimina un archivo específico del bucket 'user-documents' desde el backend
  * garantizando que la operación no dependa del ciclo de vida del cliente.
  */
-export async function deleteDocumentAction(storagePath: string): Promise<{ success: boolean; error?: string }> {
+export async function deleteDocumentAction(
+  storagePath: string,
+  accessToken?: string
+): Promise<{ success: boolean; error?: string }> {
   try {
     if (!storagePath || typeof storagePath !== 'string') {
       return { success: false, error: 'storagePath inválido' };
@@ -40,12 +43,16 @@ export async function deleteDocumentAction(storagePath: string): Promise<{ succe
     }
 
     // Blindaje IDOR: Verificar que el archivo pertenezca al usuario autenticado
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    // Exige sesión (cookie) o JWT verificado; sin identidad no se borra nada.
+    const { userId } = await resolveServerAuthContext(accessToken);
 
-    if (user && !cleanPath.startsWith(`${user.id}/`)) {
-      console.warn(`[storageCleanup] Intento no autorizado de eliminar archivo ajeno: ${cleanPath} por usuario: ${user.id}`);
+    if (!userId) {
+      console.warn('[storageCleanup] Intento de borrado sin sesión válida.');
+      return { success: false, error: 'UNAUTHORIZED' };
+    }
+
+    if (cleanPath.includes('..') || !cleanPath.startsWith(`${userId}/`)) {
+      console.warn(`[storageCleanup] Intento no autorizado de eliminar archivo ajeno: ${cleanPath} por usuario: ${userId}`);
       return { success: false, error: 'UNAUTHORIZED' };
     }
 

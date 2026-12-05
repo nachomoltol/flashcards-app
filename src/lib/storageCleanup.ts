@@ -14,7 +14,16 @@ export async function cleanupUploadedDocument(storagePath?: string | null): Prom
   const cleanPath = storagePath.trim().replace(/^user-documents\//, '');
   if (!cleanPath) return false;
 
-  const payload = JSON.stringify({ storagePath: cleanPath });
+  // Token de la sesión actual (lectura local, sin red) para que el servidor verifique al usuario
+  let accessToken: string | undefined;
+  try {
+    const { data } = await supabase.auth.getSession();
+    accessToken = data?.session?.access_token || undefined;
+  } catch {
+    // Sin token: el servidor intentará la sesión por cookie
+  }
+
+  const payload = JSON.stringify({ storagePath: cleanPath, accessToken });
   let dispatched = false;
 
   // 1. Intentar fetch con keepalive (estándar moderno de la W3C para llamadas persistentes post-unmount)
@@ -22,7 +31,10 @@ export async function cleanupUploadedDocument(storagePath?: string | null): Prom
     if (typeof fetch === 'function') {
       fetch('/api/storage/cleanup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: payload,
         keepalive: true,
       }).catch(() => {
