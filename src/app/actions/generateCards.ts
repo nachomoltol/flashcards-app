@@ -323,13 +323,13 @@ function docenteFormatReminder(
 }
 
 const DOCENTE_TABLE_NOTES_REMINDER =
-  ' No preguntes por notas al pie, aclaraciones de cómo se ha hecho una tabla, categorías de una tabla ni datos de formato (por ejemplo «incluye todas las formas de preparación» o «3.0 o más gramos por porción»): pregunta por el contenido que un alumno debe saber.';
+  ' No preguntes por notas al pie, aclaraciones de cómo se ha hecho una tabla, categorías de una tabla ni datos de formato (por ejemplo, qué incluye una columna o en qué rango se agrupa una categoría): pregunta por el contenido que un alumno debe saber.';
 
 /** Recordatorio de lenguaje según la edad (9-14 años: sin tecnicismos, también en las soluciones). */
 function docenteAudienceReminder(targetAudience: TargetAudience): string {
   if (targetAudience === '9-11_years' || targetAudience === '12-14_years') {
     const edad = targetAudience === '9-11_years' ? '9 a 11' : '12 a 14';
-    return ` LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: el texto fuente es de nivel universitario, así que tradúcelo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «cetoacidosis» → «cuando la sangre se vuelve demasiado ácida»; «fitatos» → «sustancias de la fibra que impiden aprovechar algunos minerales»; «hidrólisis» → «romper en trozos más pequeños»; «homeostasis» → «mantener el equilibrio del cuerpo»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.`;
+    return ` LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: si el texto fuente es de un nivel más alto que esa edad, adáptalo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «evaporación» → «cuando el agua se convierte en vapor por el calor»; «absolutismo» → «cuando el rey tenía todo el poder»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.`;
   }
   return '';
 }
