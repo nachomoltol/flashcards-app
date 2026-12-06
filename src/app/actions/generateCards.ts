@@ -202,9 +202,10 @@ function getFormatRule(format: CardFormat = 'multiple_choice'): string {
       return `FORMATO OBLIGATORIO: Afirmación categórica. 
 - El campo 'front' DEBE contener la afirmación.
 - El campo 'back' DEBE contener dos partes obligatorias: 1) La palabra 'Verdadero' o 'Falso' en negrita al inicio. 2) Una línea en blanco seguida de: 'Explicación: [Fundamento científico/técnico que justifica inequívocamente la veracidad o falsedad de la afirmación basándose en el documento]'. NUNCA devuelvas solo 'Verdadero' o 'Falso'.
+- Entre el 40 % y el 50 % de las afirmaciones del lote deben ser falsas. Una afirmación falsa se construye cambiando un dato de una verdadera (cifra, causa o término), nunca negándola con "no" ni con palabras absolutas como pista. Redacta con tus propias palabras: no copies frases literales del texto. En la explicación de una falsa indica cuál es la versión correcta.
 - REGLA CRÍTICA: El array 'options' DEBE SER OMITIDO o estar VACÍO ([]). BAJO NINGÚN CONCEPTO generes opciones A, B, C, D.`;
     case 'cloze':
-      return 'FORMATO OBLIGATORIO: Texto con una palabra clave o concepto fundamental oculto (ej. usando corchetes [...] o el estándar que utilice el frontend). Asegura que el reverso proporcione el fundamento conceptual completo y contextualizado del dato consultado, sin respuestas monosilábicas. PROHIBIDO terminantemente generar 4 opciones de respuesta o formato de test múltiple. REGLA CRÍTICA: El array \'options\' DEBE SER OMITIDO o estar VACÍO ([]).';
+      return 'FORMATO OBLIGATORIO: Texto con una palabra clave o concepto fundamental oculto (ej. usando corchetes [...] o el estándar que utilice el frontend). Asegura que el reverso proporcione el fundamento conceptual completo y contextualizado del dato consultado, sin respuestas monosilábicas. PROHIBIDO terminantemente generar 4 opciones de respuesta o formato de test múltiple. REGLA CRÍTICA: El array \'options\' DEBE SER OMITIDO o estar VACÍO ([]). El hueco debe tener una única respuesta posible según el texto (si hay sinónimos, reformula la frase para que solo encaje un término). Oculta el concepto clave, no palabras que se deducen por la gramática. En el formato cloze normal usa un solo hueco por frase. Mezcla términos, cifras y relaciones causa-efecto; al menos un 20 % de los huecos deben ser cifras, rangos o relaciones causa-efecto cuando el texto los contenga. Cada frase debe entenderse sola.';
     case 'basic':
     default:
       return 'FORMATO OBLIGATORIO: Pregunta directa en el anverso. Asegura que el reverso proporcione el fundamento conceptual completo y contextualizado del dato consultado, sin respuestas monosilábicas. PROHIBIDO terminantemente generar 4 opciones de respuesta o formato de test múltiple. REGLA CRÍTICA: El array \'options\' DEBE SER OMITIDO o estar VACÍO ([]).';
@@ -247,6 +248,7 @@ ${MULTIPLE_CHOICE_PROCESS_DIRECTIVE}`;
 PROHIBIDO terminantemente generar opciones múltiples (a, b, c, d).
 - "front": Un texto explicativo riguroso con una palabra o frase clave oculta usando obligatoriamente la notación [...] (ejemplo: "El proceso mediante el cual las plantas convierten la luz solar en energía química se denomina [...]").
 - "back": El texto completo donde la palabra o frase clave revelada esté claramente resaltada con doble asterisco (ejemplo: "El proceso mediante el cual las plantas convierten la luz solar en energía química se denomina **fotosíntesis**"). Asegura que el reverso proporcione el fundamento conceptual completo y contextualizado del dato consultado, sin respuestas monosilábicas.
+- El hueco debe tener una única respuesta posible según el texto (si hay sinónimos, reformula la frase para que solo encaje un término). Oculta el concepto clave, no palabras que se deducen por la gramática. En el formato cloze normal usa un solo hueco por frase. Mezcla términos, cifras y relaciones causa-efecto; al menos un 20 % de los huecos deben ser cifras, rangos o relaciones causa-efecto cuando el texto los contenga. Cada frase debe entenderse sola.
 - "cardFormat": "cloze"
 - REGLA CRÍTICA: El array 'options' DEBE SER OMITIDO o estar VACÍO ([]).`;
 
@@ -257,6 +259,7 @@ PROHIBIDO terminantemente generar 4 opciones múltiples (a, b, c, d).
 - "back": El campo 'back' DEBE contener dos partes obligatorias:
 1) La palabra 'Verdadero' o 'Falso' en negrita al inicio (ej: '**Verdadero**' o '**Falso**').
 2) Una línea en blanco seguida de: 'Explicación: [Fundamento científico/técnico que justifica inequívocamente la veracidad o falsedad de la afirmación basándose en el documento]'. NUNCA devuelvas solo 'Verdadero' o 'Falso'.
+- Entre el 40 % y el 50 % de las afirmaciones del lote deben ser falsas. Una afirmación falsa se construye cambiando un dato de una verdadera (cifra, causa o término), nunca negándola con "no" ni con palabras absolutas como pista. Redacta con tus propias palabras: no copies frases literales del texto. En la explicación de una falsa indica cuál es la versión correcta.
 - "cardFormat": "true_false"
 - REGLA CRÍTICA: El array 'options' DEBE SER OMITIDO o estar VACÍO ([]). BAJO NINGÚN CONCEPTO generes opciones A, B, C, D.`;
 
@@ -318,10 +321,10 @@ REGLA DE INTEGRIDAD: Devuelve un objeto JSON estructurado con "inventario_factua
 
     case 'mixed_test':
     default:
-      return `FORMATO TEST VARIADO / MIXTO: Tienes absoluta libertad para alternar dinámicamente entre los 4 formatos ("multiple_choice", "basic", "cloze", "true_false") según lo que mejor evalúe cada concepto y nivel de la taxonomía de Bloom (30% básico, 40% intermedio, 30% avanzado).
+      return `FORMATO TEST VARIADO / MIXTO: Tienes absoluta libertad para alternar dinámicamente entre los 4 formatos ("multiple_choice", "basic", "cloze", "true_false") según lo que mejor evalúe cada concepto y nivel de la taxonomía de Bloom (30% básico, 50% intermedio/aplicado, 20% avanzado).
 - Si una tarjeta usa cardFormat: "multiple_choice", rellena "question" con el enunciado sin opciones, "options" con 4 alternativas [0, 1, 2, 3], "correct_option_index" (0 a 3), "front" con el enunciado y las 4 opciones a-d, y "back" con la opción correcta y su justificación.
-- Si una tarjeta usa cardFormat: "cloze", rellena TANTO "question" COMO "front" con la oración o párrafo completo ocultando el término clave exactamente con el marcador [...] (PROHIBIDO escribir la respuesta dentro de los corchetes en 'front' o 'question' y PROHIBIDO incluir símbolos de casilla ☐/□; escribe únicamente [...] donde deba ir el hueco y pon el término oculto en 'back'). Cada hueco [...] debe ocultar un término o concepto concreto (de 1 a 4 palabras máximo), nunca una lista de varias oraciones, y deja "options" vacío [].
-- Si una tarjeta usa cardFormat: "true_false", rellena TANTO "question" COMO "front" con la afirmación completa a evaluar, "back" con "Verdadero" o "Falso" más su justificación rigurosa, y deja "options" vacío [].
+- Si una tarjeta usa cardFormat: "cloze", rellena TANTO "question" COMO "front" con la oración o párrafo completo ocultando el término clave exactamente con el marcador [...] (PROHIBIDO escribir la respuesta dentro de los corchetes en 'front' o 'question' y PROHIBIDO incluir símbolos de casilla ☐/□; escribe únicamente [...] donde deba ir el hueco y pon el término oculto en 'back'). Cada hueco [...] debe ocultar un término o concepto concreto (de 1 a 4 palabras máximo), nunca una lista de varias oraciones, y deja "options" vacío []. El hueco debe tener una única respuesta posible según el texto (si hay sinónimos, reformula la frase para que solo encaje un término). Oculta el concepto clave, no palabras que se deducen por la gramática. En el formato cloze normal usa un solo hueco por frase. Mezcla términos, cifras y relaciones causa-efecto; al menos un 20 % de los huecos deben ser cifras, rangos o relaciones causa-efecto cuando el texto los contenga. Cada frase debe entenderse sola.
+- Si una tarjeta usa cardFormat: "true_false", rellena TANTO "question" COMO "front" con la afirmación completa a evaluar, "back" con "Verdadero" o "Falso" más su justificación rigurosa, y deja "options" vacío []. Entre el 40 % y el 50 % de las afirmaciones del lote deben ser falsas. Una afirmación falsa se construye cambiando un dato de una verdadera (cifra, causa o término), nunca negándola con "no" ni con palabras absolutas como pista. Redacta con tus propias palabras: no copies frases literales del texto. En la explicación de una falsa indica cuál es la versión correcta.
 - Si una tarjeta usa cardFormat: "basic", rellena TANTO "question" COMO "front" con la pregunta directa completa, "back" con la respuesta concisa, y deja "options" vacío [].
 - PROHIBIDO escribir el nombre del formato ("cloze", "true_false", "basic") dentro del campo "front". Tanto en "question" como en "front" debes escribir SIEMPRE el enunciado completo de la pregunta, la frase con [...] o la afirmación de Verdadero/Falso.
 
@@ -491,7 +494,7 @@ function getGlobalRules(
       case 'mixed_test':
       default:
         formatRule =
-          'FORMATO TEST VARIADO / MIXTO: Tienes libertad total para alternar dinámicamente entre "multiple_choice", "basic", "cloze" y "true_false" según cada concepto y nivel de la taxonomía de Bloom (30% básico, 40% intermedio, 30% avanzado).';
+          'FORMATO TEST VARIADO / MIXTO: Tienes libertad total para alternar dinámicamente entre "multiple_choice", "basic", "cloze" y "true_false" según cada concepto y nivel de la taxonomía de Bloom (30% básico, 50% intermedio/aplicado, 20% avanzado).';
         break;
     }
   } else {
@@ -533,10 +536,10 @@ function getGlobalRules(
   const sweepDirective = isExhaustiveMode ? EXHAUSTIVE_SWEEP_DIRECTIVE : COMPREHENSIVE_SWEEP_DIRECTIVE;
 
   return `REGLAS GLOBALES INQUEBRANTABLES DE BLINDAJE (ESTILO NOTEBOOKLM):
-1. REGLA DE ORO (Estilo NotebookLM): NO inventes información. Tu única fuente de verdad es el texto. Si un concepto, dato o respuesta no se puede deducir directa y explícitamente del texto proporcionado, DEBES omitirlo. No uses conocimiento previo externo.
+1. REGLA DE ORO (Estilo NotebookLM): NO inventes información. Tu única fuente de verdad es el texto. Si un concepto, dato o respuesta no se puede deducir directa y explícitamente del texto proporcionado, DEBES omitirlo. No uses conocimiento previo externo. Si el texto parece contradecirse o un dato resulta dudoso, no lo conviertas en pregunta.
 ${directiveRule}
 4. ${formatRule}
-5. PRECISIÓN Y GROUNDING: Toda pregunta, afirmación y respuesta correcta debe estar basada estricta y textualmente en el texto fuente. Para los distractores, prioriza elementos del propio texto; si una página breve desarrolla un único concepto sin alternativas suficientes, puedes emplear términos técnicos plausibles del mismo campo disciplinar exclusivamente como distractores falsos para no reducir el número de preguntas ni crear opciones absurdas.
+5. PRECISIÓN Y GROUNDING: Toda pregunta, afirmación y respuesta correcta debe estar basada estricta y textualmente en el texto fuente. Para los distractores, prioriza elementos del propio texto; si una página breve desarrolla un único concepto sin alternativas suficientes, puedes emplear términos técnicos plausibles del mismo campo disciplinar exclusivamente como distractores falsos para no reducir el número de preguntas ni crear opciones absurdas. Esos términos de otro lugar deben ser claramente falsos respecto al texto y nunca ciertos en la realidad.
 6. ACRÓNIMOS: Todo acrónimo debe ir acompañado obligatoriamente de su nombre completo si figura en la fuente (ejemplo: "ARN (Ácido Ribonucleico)", "TCP (Transmission Control Protocol)").
 7. INTEGRIDAD ESTRUCTURAL DEL JSON (PRIORIDAD ABSOLUTA): Debes devolver un objeto JSON válido con los campos "conceptos_identificados" (array de strings con conceptos clave no evaluados), "core_exhausted" (booleano) y "cards" (${cardRequirement}). Sé sintético y directo en el enunciado de las preguntas y opciones, y riguroso, explicativo y profundamente justificado en el reverso ("back"), incluyendo siempre la justificación técnica basada en la fuente.
 8. ${sweepDirective}
@@ -644,7 +647,7 @@ Para cada tarjeta, asigna un \`generation_index\` estrictamente secuencial (1, 2
   return {
     directive: `DIRECTIVA DE EXPANSIÓN (ANTI-DUPLICADOS): Intenta alcanzar hasta ${targetCount} tarjetas nuevas basándote en detalles minuciosos, tablas y datos de las imágenes.
 ${STRICT_GROUNDING_DIRECTIVE}
-ATENCIÓN: EL ESQUEMA JSON TE PERMITE DEVOLVER MENOS DE 30 TARJETAS. SI HAS AGOTADO EL MATERIAL NUEVO DEL TEXTO E IMÁGENES, DEBES DETENERTE Y DEVOLVER UN ARRAY MÁS CORTO (ej. 12, 18 o 25 tarjetas). NUNCA INVENTES NI REPITAS CONCEPTOS DEL HISTORIAL SÓLO PARA LLEGAR A LA CUOTA.
+ATENCIÓN: EL ESQUEMA JSON TE PERMITE DEVOLVER MENOS DE ${targetCount} TARJETAS. SI HAS AGOTADO EL MATERIAL NUEVO DEL TEXTO E IMÁGENES, DEBES DETENERTE Y DEVOLVER UN ARRAY MÁS CORTO (ej. 12, 18 o 25 tarjetas). NUNCA INVENTES NI REPITAS CONCEPTOS DEL HISTORIAL SÓLO PARA LLEGAR A LA CUOTA.
 
 ÍNDICE DE SEGUIMIENTO:
 Para cada tarjeta, asigna un \`generation_index\` estrictamente secuencial (1, 2, 3...). Detén la generación cuando alcances las ${targetCount} tarjetas o cuando hayas evaluado todos los conceptos únicos posibles sin duplicar nada del historial.`,
