@@ -4808,6 +4808,114 @@ function extractYouTubeVideoId(url: string): string | null {
 }
 
 /**
+ * Duración en segundos de un vídeo de YouTube leída de su página pública. null si no se puede leer.
+ */
+async function fetchYouTubeDurationSeconds(videoId: string): Promise<number | null> {
+  try {
+    const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const match =
+      html.match(/"lengthSeconds":"(\d+)"/) || html.match(/itemprop="duration" content="PT(\d+)M(\d+)S"/);
+    if (!match) return null;
+    const seconds = match.length === 3 ? Number(match[1]) * 60 + Number(match[2]) : Number(match[1]);
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
+
+const YOUTUBE_CLIP_SECONDS = 180;
+const YOUTUBE_MAX_CLIPS = 20; // hasta 60 minutos de vídeo
+const YOUTUBE_CLIP_CONCURRENCY = 4;
+
+function formatClock(totalSeconds: number): string {
+  const m = Math.floor(totalSeconds / 60);
+  const s = Math.floor(totalSeconds % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/**
+ * PASO 1 de la generación desde YouTube: apuntes exhaustivos del vídeo.
+ * Si se conoce la duración, el vídeo se trocea en tramos de 3 minutos que se analizan por separado
+ * (el modelo resume demasiado cuando ve un vídeo largo entero). Si no, se pide en una sola pasada.
+ */
+async function buildYouTubeVideoNotes(
+  ai: GoogleGenAI,
+  videoUrl: string,
+  durationSeconds: number | null,
+  focusInstruction: string,
+  language: string
+): Promise<string> {
+  const languageName = language === 'en' ? 'inglés' : 'español';
+  const baseRules = `- Anota TODO lo evaluable: definiciones, cada paso de cada proceso en orden, nombres de moléculas, enzimas o elementos, cifras y unidades, causas y consecuencias, comparaciones, ejemplos y excepciones.
+- Incluye lo que se dice y lo que aparece escrito o dibujado en pantalla (diapositivas, esquemas, fórmulas, tablas, rótulos).
+- No resumas ni generalices. No añadas información que no esté en el vídeo.
+${focusInstruction ? `- Céntrate en lo relacionado con: "${focusInstruction}".\n` : ''}Escribe en ${languageName}. Devuelve solo los apuntes, en texto plano.`;
+
+  const callNotes = async (prompt: string, videoMetadata?: { startOffset: string; endOffset: string }) => {
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: [
+            { fileData: { fileUri: videoUrl }, ...(videoMetadata ? { videoMetadata } : {}) },
+            { text: prompt },
+          ],
+          config: { maxOutputTokens: 8192, temperature: 0.2, abortSignal: signal },
+        }),
+      90_000
+    );
+    return (response.text || '').trim();
+  };
+
+  if (!durationSeconds || durationSeconds <= YOUTUBE_CLIP_SECONDS + 60) {
+    return callNotes(`Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
+Escribe unos APUNTES EXHAUSTIVOS del vídeo completo, desde el primer hasta el último minuto, organizados por tramos de 1 a 2 minutos con su marca de tiempo (por ejemplo "[07:30]").
+${baseRules}`);
+  }
+
+  const clips: Array<{ start: number; end: number }> = [];
+  for (let start = 0; start < durationSeconds && clips.length < YOUTUBE_MAX_CLIPS; start += YOUTUBE_CLIP_SECONDS) {
+    clips.push({ start, end: Math.min(durationSeconds, start + YOUTUBE_CLIP_SECONDS) });
+  }
+
+  const results: string[] = new Array(clips.length).fill('');
+  for (let i = 0; i < clips.length; i += YOUTUBE_CLIP_CONCURRENCY) {
+    const wave = clips.slice(i, i + YOUTUBE_CLIP_CONCURRENCY);
+    const settled = await Promise.allSettled(
+      wave.map((clip) =>
+        callNotes(
+          `Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
+Estás viendo SOLO el tramo ${formatClock(clip.start)}–${formatClock(clip.end)} del vídeo. Escribe apuntes EXHAUSTIVOS de este tramo, en orden, con marcas de tiempo.
+${baseRules}`,
+          { startOffset: `${clip.start}s`, endOffset: `${clip.end}s` }
+        )
+      )
+    );
+    settled.forEach((r, j) => {
+      const clip = wave[j];
+      if (r.status === 'fulfilled' && r.value) {
+        results[i + j] = `### Tramo ${formatClock(clip.start)}–${formatClock(clip.end)}\n${r.value}`;
+      } else if (r.status === 'rejected') {
+        console.warn(`[URL/YouTube] Falló el tramo ${formatClock(clip.start)}:`, r.reason);
+      }
+    });
+  }
+
+  const okClips = results.filter(Boolean).length;
+  console.log(`[URL/YouTube] Tramos analizados: ${okClips}/${clips.length} (duración ${formatClock(durationSeconds)})`);
+  return results.filter(Boolean).join('\n\n');
+}
+
+/**
  * Server Action para procesar URLs de YouTube y artículos web en entornos Serverless (Vercel).
  * Para YouTube: Utiliza la integración nativa directa de Gemini con URLs de YouTube
  * (procesamiento directo en la nube de Google, evitando por completo los bloqueos IP 429/403 de Vercel)
@@ -4969,30 +5077,10 @@ ${buildLanguageDirective(language)}`;
       let videoNotes = '';
       try {
         const notesStartedAt = Date.now();
-        const notesResponse = await runWithTimeout(
-          (signal) =>
-            ai.models.generateContent({
-              model: GEMINI_MODEL,
-              contents: [
-                { fileData: { fileUri: canonicalYouTubeUrl } },
-                {
-                  text: `Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
-Escribe unos APUNTES EXHAUSTIVOS del vídeo completo, desde el primer hasta el último minuto, sin saltarte ningún tramo.
-- Organízalos por tramos de 1 a 2 minutos, empezando cada tramo con su marca de tiempo, por ejemplo "[07:30]".
-- En cada tramo anota TODO lo evaluable: definiciones, cada paso de cada proceso en orden, nombres de moléculas, enzimas o elementos, cifras y unidades, causas y consecuencias, comparaciones, ejemplos y excepciones.
-- Incluye lo que se dice y lo que aparece escrito o dibujado en pantalla (diapositivas, esquemas, fórmulas, tablas, rótulos).
-- No resumas ni generalices: si el vídeo dedica varios minutos a un proceso, tus apuntes deben reflejar cada detalle de esos minutos.
-- No añadas información que no esté en el vídeo.
-${focusInstruction ? `- Céntrate en lo relacionado con: "${focusInstruction}".\n` : ''}Escribe los apuntes en el mismo idioma que las tarjetas: ${language === 'en' ? 'inglés' : 'español'}. Devuelve solo los apuntes, en texto plano.`,
-                },
-              ],
-              config: { maxOutputTokens: 16384, temperature: 0.2, abortSignal: signal },
-            }),
-          90_000
-        );
-        videoNotes = (notesResponse.text || '').trim();
+        const durationSeconds = youtubeVideoId ? await fetchYouTubeDurationSeconds(youtubeVideoId) : null;
+        videoNotes = await buildYouTubeVideoNotes(ai, canonicalYouTubeUrl, durationSeconds, focusInstruction, language);
         console.log(
-          `[URL/YouTube] Apuntes del vídeo: ${videoNotes.length} caracteres en ${Date.now() - notesStartedAt} ms`
+          `[URL/YouTube] Apuntes del vídeo: ${videoNotes.length} caracteres en ${Date.now() - notesStartedAt} ms (duración leída: ${durationSeconds ?? 'desconocida'} s)`
         );
       } catch (notesErr: unknown) {
         console.warn('Advertencia: no se pudieron generar los apuntes del vídeo, se usa una sola pasada:', notesErr);
