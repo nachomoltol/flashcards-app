@@ -319,8 +319,16 @@ function docenteFormatReminder(
   docenteFormat: DocenteFormat = 'mixed_test',
   targetAudience: TargetAudience = 'auto'
 ): string {
-  return docenteFormatOnlyReminder(docenteFormat) + docenteAudienceReminder(targetAudience) + DOCENTE_TABLE_NOTES_REMINDER;
+  return (
+    docenteFormatOnlyReminder(docenteFormat) +
+    docenteAudienceReminder(targetAudience) +
+    DOCENTE_TABLE_NOTES_REMINDER +
+    DOCENTE_COVERAGE_REMINDER
+  );
 }
+
+const DOCENTE_COVERAGE_REMINDER =
+  ' REPARTO: usa los títulos y apartados de este bloque como lista de temas y pon al menos una pregunta en cada apartado con contenido evaluable antes de poner una segunda en cualquiera. Nunca dos preguntas sobre el mismo concepto.';
 
 const DOCENTE_TABLE_NOTES_REMINDER =
   ' No preguntes por notas al pie, aclaraciones de cómo se ha hecho una tabla, categorías de una tabla ni datos de formato (por ejemplo, qué incluye una columna o en qué rango se agrupa una categoría): pregunta por el contenido que un alumno debe saber.';
@@ -329,7 +337,7 @@ const DOCENTE_TABLE_NOTES_REMINDER =
 function docenteAudienceReminder(targetAudience: TargetAudience): string {
   if (targetAudience === '9-11_years' || targetAudience === '12-14_years') {
     const edad = targetAudience === '9-11_years' ? '9 a 11' : '12 a 14';
-    return ` LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: si el texto fuente es de un nivel más alto que esa edad, adáptalo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «evaporación» → «cuando el agua se convierte en vapor por el calor»; «absolutismo» → «cuando el rey tenía todo el poder»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.`;
+    return ` QUÉ PREGUNTAR A ${edad} AÑOS: si el texto es de nivel más alto, elige hechos concretos, ejemplos, etapas y situaciones de la vida diaria; deja fuera teorías, modelos, autores y nombres técnicos de escuelas o clasificaciones. LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: si el texto fuente es de un nivel más alto que esa edad, adáptalo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «evaporación» → «cuando el agua se convierte en vapor por el calor»; «absolutismo» → «cuando el rey tenía todo el poder»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.`;
   }
   return '';
 }
@@ -341,7 +349,7 @@ function docenteFormatOnlyReminder(docenteFormat: DocenteFormat): string {
     case 'cloze':
       return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas en formato "cloze" con un único hueco [...] y la palabra oculta en "back".';
     case 'true_false':
-      return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas en formato "true_false"; entre el 40 % y el 50 % deben ser falsas.';
+      return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas en formato "true_false"; entre el 40 % y el 50 % deben ser falsas. Una falsa se hace cambiando un dato (cifra, etapa, causa, quién hace qué), nunca con "no", "solo", "nunca", "siempre", "todos" ni "perfectamente": esas palabras delatan la respuesta.';
     case 'multiple_choice':
       return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas en formato "multiple_choice" con 4 opciones y la letra correcta repartida entre a, b, c y d.';
     case 'basic':
@@ -1369,6 +1377,105 @@ Explicación: ${explicacion}`,
 }
 
 /**
+ * Palabras que delatan una afirmación falsa de V/F: negaciones y absolutos. Un alumno acierta
+ * "Falso" solo con verlas, sin saber el tema. Vale para cualquier materia (español e inglés).
+ */
+const TRUE_FALSE_GIVEAWAY_REGEX =
+  /(?<![\p{L}\p{N}])(no|ni|nunca|jam[aá]s|siempre|s[oó]lo|solamente|[uú]nicamente|exclusivamente|todos|todas|ninguno|ninguna|ning[uú]n|nadie|nada|perfectamente|totalmente|completamente|absolutamente|not|never|always|only|none|nobody|perfectly|completely|entirely)(?![\p{L}\p{N}])/iu;
+
+function hasTrueFalseGiveaway(statement: string): boolean {
+  return TRUE_FALSE_GIVEAWAY_REGEX.test(statement || '');
+}
+
+/**
+ * Reescribe las afirmaciones FALSAS que se delatan solas (llevan "no", "solo", "siempre", "perfectamente"...)
+ * para que sigan siendo falsas cambiando un dato. UNA llamada corta; si algo falla, se deja el lote como estaba.
+ */
+async function fixGiveawayFalseStatements(
+  cards: GeneratedCard[],
+  opts: { apiKey?: string; clock?: GenerationClock; language?: string }
+): Promise<GeneratedCard[]> {
+  try {
+    if (!opts.apiKey) return cards;
+    if (opts.clock && SOFT_TIME_BUDGET_MS - opts.clock.elapsedMs() < TRUE_FALSE_REBALANCE_MIN_REMAINING_MS) {
+      return cards;
+    }
+    const chosen: number[] = [];
+    cards.forEach((c, i) => {
+      if (!isTrueFalseCard(c) || getTrueFalseKind(c) !== 'false') return;
+      if (hasTrueFalseGiveaway(c.question || c.front || '')) chosen.push(i);
+    });
+    if (chosen.length === 0) return cards;
+
+    const items = chosen.map((cardIdx, id) => ({
+      id: id + 1,
+      afirmacion_falsa: (cards[cardIdx].question || cards[cardIdx].front || '').trim(),
+      explicacion_actual: (cards[cardIdx].back || '').replace(/^\s*\**\s*Falso\s*\**\s*/i, '').trim().slice(0, 500),
+    }));
+    const lang = opts.language || 'es';
+    const prompt = `Estas afirmaciones FALSAS de un examen de Verdadero/Falso se delatan solas porque llevan una negación o una palabra absoluta ("no", "nunca", "siempre", "solo", "todos", "perfectamente", "totalmente"...): un alumno acierta sin saber el tema.
+Reescribe cada una para que SIGA SIENDO FALSA, pero cambiando un único dato verificable (una cifra, una etapa, una causa, un efecto, quién hace qué o un término) por otro creíble del mismo tipo.
+REGLAS: la nueva afirmación NO puede contener ninguna de estas palabras: no, ni, nunca, jamás, siempre, solo, sólo, solamente, únicamente, exclusivamente, todos, todas, ninguno, ninguna, nadie, nada, perfectamente, totalmente, completamente, absolutamente. Debe sonar tan segura como una verdadera, con el mismo tono, longitud y vocabulario sencillo que la original. No cambies de tema.
+Para cada una devuelve "id", "afirmacion_falsa" (la nueva) y "explicacion" (breve: por qué es falsa y cuál es la versión correcta).
+Escribe todo en el idioma con código "${lang}".
+Responde SOLO con JSON: {"items":[{"id":1,"afirmacion_falsa":"...","explicacion":"..."}]}
+
+AFIRMACIONES:
+${JSON.stringify(items)}`;
+
+    const ai = new GoogleGenAI({ apiKey: opts.apiKey });
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 4096,
+            abortSignal: signal,
+          },
+        }),
+      TRUE_FALSE_REBALANCE_TIMEOUT_MS
+    );
+
+    let raw = (response.text || '').trim();
+    raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const parsed = JSON.parse(raw) as { items?: unknown };
+    if (!parsed || !Array.isArray(parsed.items)) return cards;
+
+    const result = [...cards];
+    for (const entry of parsed.items as Array<Record<string, unknown>>) {
+      const id = typeof entry?.id === 'number' ? entry.id : Number(entry?.id);
+      const item = items.find((it) => it.id === id);
+      if (!item) continue;
+      const falsa = typeof entry.afirmacion_falsa === 'string' ? entry.afirmacion_falsa.trim() : '';
+      const explicacion = typeof entry.explicacion === 'string' ? entry.explicacion.trim() : '';
+      if (!falsa || !explicacion) continue;
+      // Solo se acepta si de verdad ya no se delata
+      if (hasTrueFalseGiveaway(falsa)) continue;
+      if (falsa.toLowerCase() === item.afirmacion_falsa.toLowerCase()) continue;
+      if (falsa.length < 10 || falsa.length > Math.max(400, item.afirmacion_falsa.length * 2)) continue;
+      if (explicacion.length > 600) continue;
+      const cardIdx = chosen[id - 1];
+      const original = result[cardIdx];
+      result[cardIdx] = {
+        ...original,
+        front: falsa,
+        back: `**Falso**
+
+Explicación: ${explicacion}`,
+        ...(original.question ? { question: falsa } : {}),
+      };
+    }
+    return result;
+  } catch (err) {
+    console.warn('[V/F] No se pudieron reescribir las falsas que se delatan (se mantiene el lote):', err);
+    return cards;
+  }
+}
+
+/**
  * Paso final común a todos los flujos de generación: repone falsas en V/F y reparte de forma
  * equilibrada la letra de la respuesta correcta en las multiple_choice. Nunca lanza.
  */
@@ -1384,6 +1491,11 @@ async function finalizeGeneratedCards(
   let result = cards;
   try {
     result = await rebalanceTrueFalseCards(result, opts);
+  } catch {
+    // ignorar: se conserva el lote tal cual
+  }
+  try {
+    result = await fixGiveawayFalseStatements(result, opts);
   } catch {
     // ignorar: se conserva el lote tal cual
   }
