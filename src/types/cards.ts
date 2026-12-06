@@ -26,6 +26,12 @@ export interface GenerateCardsResult {
   startCursorPage?: number;
   rangeCompleted?: boolean;
   message?: string;
+  /**
+   * Motivo de una parada anticipada: 'time_budget' (se entregó lo que había para no superar
+   * el tiempo máximo) o 'page_failed' (la IA no pudo leer una página tras reintentar).
+   * En ambos casos nextCursorPage apunta a la primera página NO procesada.
+   */
+  stopReason?: 'time_budget' | 'page_failed';
 }
 
 export type DocenteFormat =
