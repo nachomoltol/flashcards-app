@@ -844,14 +844,11 @@ export function DocumentUploader({
         if (effectivePedagogicalMode === 'didactic') {
           try {
             const currentDesc = currentDeck?.description || '';
-            const alreadyMarked =
-              currentDesc.toLowerCase().includes('docente') ||
-              currentDesc.toLowerCase().includes('didactic');
+            // Etiqueta interna para la hoja de examen (materia, tipo y edad); el PDF la muestra limpia
+            const alreadyMarked = currentDesc.includes('[Modo Docente');
 
             if (!alreadyMarked) {
-              const updatedDesc = currentDesc
-                ? `${currentDesc} [Modo Docente • ${docenteFormat} • ${targetAudience}]`
-                : `[Modo Docente] Formato: ${docenteFormat} • Audiencia: ${targetAudience}`;
+              const updatedDesc = `${currentDesc ? `${currentDesc} ` : ''}[Modo Docente • ${docenteFormat} • ${targetAudience}]`;
               await supabase.from('decks').update({ description: updatedDesc }).eq('id', deckId);
             }
           } catch (updateDeckErr) {

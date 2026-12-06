@@ -1,6 +1,7 @@
 'use client';
 
 import { use, useEffect, useState, useMemo } from 'react';
+import { visibleDeckDescription } from '@/lib/docenteTag';
 import Link from 'next/link';
 import { Search, X, Award, Zap, FileText, HelpCircle, Plus, Sparkles, Share2, Printer, Camera, Calendar } from 'lucide-react';
 import { useDeckStore, useCardStore, useProModalStore, useAuthStore, useLanguageStore } from '@/stores';
@@ -344,7 +345,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
             {deckLoading && !currentDeck ? t('deck_detail.loading_deck') : currentDeck?.title || t('deck_detail.untitled_deck')}
           </h1>
           <p className="text-sm text-slate-600 dark:text-neutral-400">
-            {currentDeck?.description || t('deck_detail.cards_registered', { count: cards.length })}
+            {visibleDeckDescription(currentDeck?.description) || t('deck_detail.cards_registered', { count: cards.length })}
           </p>
         </div>
 
