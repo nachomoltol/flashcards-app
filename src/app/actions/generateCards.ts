@@ -4867,9 +4867,9 @@ async function askGeminiYouTubeDurationSeconds(ai: GoogleGenAI, videoUrl: string
   }
 }
 
-const YOUTUBE_CLIP_SECONDS = 180;
-const YOUTUBE_MAX_CLIPS = 20; // hasta 60 minutos de vídeo
-const YOUTUBE_CLIP_CONCURRENCY = 4;
+const YOUTUBE_CLIP_SECONDS = 120;
+const YOUTUBE_MAX_CLIPS = 30; // hasta 60 minutos de vídeo
+const YOUTUBE_CLIP_CONCURRENCY = 6;
 
 function formatClock(totalSeconds: number): string {
   const m = Math.floor(totalSeconds / 60);
@@ -4879,7 +4879,7 @@ function formatClock(totalSeconds: number): string {
 
 /**
  * PASO 1 de la generación desde YouTube: apuntes exhaustivos del vídeo.
- * Si se conoce la duración, el vídeo se trocea en tramos de 3 minutos que se analizan por separado
+ * Si se conoce la duración, el vídeo se trocea en tramos de 2 minutos que se analizan por separado
  * (el modelo resume demasiado cuando ve un vídeo largo entero). Si no, se pide en una sola pasada.
  */
 async function buildYouTubeVideoNotes(
@@ -4929,7 +4929,7 @@ ${baseRules}`);
       wave.map((clip) =>
         callNotes(
           `Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
-Estás viendo SOLO el tramo ${formatClock(clip.start)}–${formatClock(clip.end)} del vídeo. Escribe apuntes EXHAUSTIVOS de este tramo, en orden, con marcas de tiempo. Si este tramo no existe en el vídeo o no tiene contenido educativo, responde exactamente SIN_CONTENIDO y nada más.
+Estás viendo SOLO el tramo ${formatClock(clip.start)}–${formatClock(clip.end)} del vídeo. Escribe apuntes EXHAUSTIVOS de este tramo, en orden, con marcas de tiempo. En una clase, 2 minutos suelen contener entre 8 y 15 datos evaluables distintos: anota cada uno en su propia línea. Si este tramo no existe en el vídeo o no tiene contenido educativo, responde exactamente SIN_CONTENIDO y nada más.
 ${baseRules}`,
           { startOffset: `${clip.start}s`, endOffset: `${clip.end}s` }
         )
@@ -5129,7 +5129,7 @@ ${buildLanguageDirective(language)}`;
       if (videoNotes.length >= 500) {
         try {
           const sections = videoNotes.split(/\n\n(?=### Tramo )/).filter((x) => x.trim());
-          const groupCount = Math.max(1, Math.min(sections.length, Math.ceil(requestCount / 7)));
+          const groupCount = Math.max(1, Math.min(sections.length, Math.ceil(requestCount / 5)));
           const perGroup = Math.ceil(sections.length / groupCount);
           const groups: string[] = [];
           for (let g = 0; g < sections.length; g += perGroup) {
@@ -5145,7 +5145,7 @@ ${buildLanguageDirective(language)}`;
                   {
                     text: `${promptText}
 
-BLOQUE ${gi + 1} DE ${groups.length} DEL VÍDEO: genera entre ${Math.max(2, cardsPerGroup - 3)} y ${cardsPerGroup} tarjetas SOLO con los apuntes de este bloque, repartidas por todos sus tramos (este objetivo por bloque sustituye al objetivo total indicado arriba). No hagas preguntas de otros bloques.
+BLOQUE ${gi + 1} DE ${groups.length} DEL VÍDEO: genera entre ${Math.max(2, cardsPerGroup - 3)} y ${cardsPerGroup} tarjetas SOLO con los apuntes de este bloque, repartidas por todos sus tramos (este objetivo por bloque sustituye al objetivo total indicado arriba). No hagas preguntas de otros bloques.${existingCards.length > 0 ? ' Este es un lote de continuación: elige SOLO datos de este bloque que todavía no tengan tarjeta en el historial; prefiere detalles concretos (cifras, nombres, pasos intermedios, excepciones) a ideas generales ya preguntadas.' : ''}
 
 APUNTES DETALLADOS DE ESTE BLOQUE DEL VÍDEO DE YOUTUBE (tu única fuente):
 =========================================
