@@ -1130,10 +1130,12 @@ function processGeneratedCards(
       cleanedOpts = rawOpts;
 
       // Obtener el enunciado limpio de la pregunta sanitizado sin referencias editoriales
-      const sanitizedQ = sanitizeCardFrontText(card.question || front);
-      const qText = sanitizedQ
-        .replace(/(?:^|\r?\n|\s+)(?:\(?a\s*[\)\.\-\]\:]|\ba\))\s+[\s\S]*$/i, '')
-        .trim();
+      // Si el campo "question" solo trae las opciones, se usa el enunciado de "front"
+      const stripOptionsTail = (text: string) =>
+        sanitizeCardFrontText(text)
+          .replace(/(?:^|\r?\n|\s+)(?:\(?a\s*[\)\.\-\]\:]|\ba\))\s+[\s\S]*$/i, '')
+          .trim();
+      const qText = stripOptionsTail(card.question || '') || stripOptionsTail(front);
 
       const formattedOpts = rawOpts.map((opt, i) => `${letters[i]}) ${opt}`).join('\n');
       front = `${qText}\n\n${formattedOpts}`;
@@ -1197,6 +1199,10 @@ function processGeneratedCards(
 
     // Si la correcta no se puede identificar con certeza (antes se daba por buena la opción a), se descarta la tarjeta
     if (!hasIdentifiableCorrectOption(cleaned)) {
+      return null;
+    }
+    // Una pregunta tipo test sin enunciado (solo opciones) no sirve: se descarta
+    if (isMultipleChoice && (!cleaned.front.trim() || /^\s*\(?a\s*[).]/i.test(cleaned.front))) {
       return null;
     }
     return randomizeMultipleChoiceCard(cleaned);
