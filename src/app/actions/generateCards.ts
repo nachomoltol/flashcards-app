@@ -328,7 +328,23 @@ function docenteFormatReminder(
 }
 
 const DOCENTE_COVERAGE_REMINDER =
-  ' REPARTO: usa los títulos y apartados de este bloque como lista de temas y pon al menos una pregunta en cada apartado con contenido evaluable antes de poner una segunda en cualquiera. Nunca dos preguntas sobre el mismo concepto.';
+  ' REPARTO: usa los títulos y apartados de este bloque como lista de temas y pon al menos una pregunta en cada apartado con contenido evaluable antes de poner una segunda en cualquiera. Si hay más apartados que preguntas pedidas, cada pregunta va a un apartado distinto y eliges los más importantes. Un apartado largo no merece más preguntas por ser largo. Nunca dos preguntas sobre el mismo concepto.';
+
+/**
+ * Lista de lo ya preguntado en los bloques anteriores del mismo examen, para que cada bloque
+ * elija temas nuevos en vez de repetir uno que ocupa varias páginas (vale para cualquier documento).
+ */
+function docenteAlreadyAskedNote(cards: GeneratedCard[]): string {
+  if (!cards || cards.length === 0) return '';
+  const list = cards
+    .slice(-40)
+    .map((c, i) => {
+      const t = (c.question || c.front || '').replace(/\s+/g, ' ').trim();
+      return `${i + 1}) ${t.length > 110 ? `${t.slice(0, 110)}…` : t}`;
+    })
+    .join(' ');
+  return ` PREGUNTAS YA HECHAS EN PARTES ANTERIORES DE ESTE EXAMEN (no vuelvas a preguntar esos conceptos ni sus temas; dedica este bloque a los apartados que aún no tienen pregunta): ${list}`;
+}
 
 const DOCENTE_TABLE_NOTES_REMINDER =
   ' No preguntes por notas al pie, aclaraciones de cómo se ha hecho una tabla, categorías de una tabla ni datos de formato (por ejemplo, qué incluye una columna o en qué rango se agrupa una categoría): pregunta por el contenido que un alumno debe saber.';
@@ -337,7 +353,7 @@ const DOCENTE_TABLE_NOTES_REMINDER =
 function docenteAudienceReminder(targetAudience: TargetAudience): string {
   if (targetAudience === '9-11_years' || targetAudience === '12-14_years') {
     const edad = targetAudience === '9-11_years' ? '9 a 11' : '12 a 14';
-    return ` QUÉ PREGUNTAR A ${edad} AÑOS: si el texto es de nivel más alto, elige hechos concretos, ejemplos, etapas y situaciones de la vida diaria; deja fuera teorías, modelos, autores y nombres técnicos de escuelas o clasificaciones. LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: si el texto fuente es de un nivel más alto que esa edad, adáptalo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «evaporación» → «cuando el agua se convierte en vapor por el calor»; «absolutismo» → «cuando el rey tenía todo el poder»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.`;
+    return ` QUÉ PREGUNTAR A ${edad} AÑOS: si el texto es de nivel más alto, elige hechos concretos, ejemplos, etapas y situaciones de la vida diaria; deja fuera teorías, modelos, autores y nombres técnicos de escuelas o clasificaciones. No pidas cifras de tablas, porcentajes, rangos ni cantidades exactas para memorizar: si un dato numérico es importante, pregúntalo como idea (por ejemplo, «más que», «la mayor parte», «poco»). LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: si el texto fuente es de un nivel más alto que esa edad, adáptalo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «evaporación» → «cuando el agua se convierte en vapor por el calor»; «absolutismo» → «cuando el rey tenía todo el poder»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.`;
   }
   return '';
 }
@@ -3189,8 +3205,8 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
               : `Páginas ${chunk.startPage} a ${chunk.endPage}`;
 
           const chunkUserPrompt = isExhaustiveMode
-            ? `Analiza el bloque (${pageLabel}) del documento aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}`
-            : `Analiza el bloque (${pageLabel}) del documento adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula. Asegúrate de cubrir equilibradamente el contenido de todas las páginas del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}`;
+            ? `Analiza el bloque (${pageLabel}) del documento aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}`
+            : `Analiza el bloque (${pageLabel}) del documento adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula. Asegúrate de cubrir equilibradamente el contenido de todas las páginas del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}`;
 
           let chunkCandidateCards: GeneratedCard[] = [];
 
@@ -4010,11 +4026,11 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
               : '';
 
           const chunkUserPrompt = isExhaustiveMode
-            ? `Analiza el bloque (${pageLabel}) del documento Word aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. ${imageNotice}Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato de evaluación: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}
+            ? `Analiza el bloque (${pageLabel}) del documento Word aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. ${imageNotice}Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato de evaluación: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}
  
 --- TEXTO DEL BLOQUE (${pageLabel}) ---
 ${chunkText}`
-            : `Analiza el bloque (${pageLabel}) del documento Word adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula.${imageNotice} Asegúrate de cubrir equilibradamente el contenido de todas las páginas virtuales del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}
+            : `Analiza el bloque (${pageLabel}) del documento Word adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula.${imageNotice} Asegúrate de cubrir equilibradamente el contenido de todas las páginas virtuales del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}
 
 --- TEXTO DEL BLOQUE (${pageLabel}) ---
 ${chunkText}`;
