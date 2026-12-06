@@ -4962,7 +4962,72 @@ ${buildLanguageDirective(language)}`;
     // =========================================================================
     if (isYouTube) {
       let nativeError: unknown = null;
+
+      // PASO 1 (dos pasos): la IA escribe apuntes detallados del vídeo tramo a tramo.
+      // En una sola pasada el modelo resume el vídeo en pocas ideas; con apuntes previos
+      // las tarjetas se generan desde texto, como un documento, y cubren todo el vídeo.
+      let videoNotes = '';
       try {
+        const notesStartedAt = Date.now();
+        const notesResponse = await runWithTimeout(
+          (signal) =>
+            ai.models.generateContent({
+              model: GEMINI_MODEL,
+              contents: [
+                { fileData: { fileUri: canonicalYouTubeUrl } },
+                {
+                  text: `Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
+Escribe unos APUNTES EXHAUSTIVOS del vídeo completo, desde el primer hasta el último minuto, sin saltarte ningún tramo.
+- Organízalos por tramos de 1 a 2 minutos, empezando cada tramo con su marca de tiempo, por ejemplo "[07:30]".
+- En cada tramo anota TODO lo evaluable: definiciones, cada paso de cada proceso en orden, nombres de moléculas, enzimas o elementos, cifras y unidades, causas y consecuencias, comparaciones, ejemplos y excepciones.
+- Incluye lo que se dice y lo que aparece escrito o dibujado en pantalla (diapositivas, esquemas, fórmulas, tablas, rótulos).
+- No resumas ni generalices: si el vídeo dedica varios minutos a un proceso, tus apuntes deben reflejar cada detalle de esos minutos.
+- No añadas información que no esté en el vídeo.
+${focusInstruction ? `- Céntrate en lo relacionado con: "${focusInstruction}".\n` : ''}Escribe los apuntes en el mismo idioma que las tarjetas: ${language === 'en' ? 'inglés' : 'español'}. Devuelve solo los apuntes, en texto plano.`,
+                },
+              ],
+              config: { maxOutputTokens: 16384, temperature: 0.2, abortSignal: signal },
+            }),
+          90_000
+        );
+        videoNotes = (notesResponse.text || '').trim();
+        console.log(
+          `[URL/YouTube] Apuntes del vídeo: ${videoNotes.length} caracteres en ${Date.now() - notesStartedAt} ms`
+        );
+      } catch (notesErr: unknown) {
+        console.warn('Advertencia: no se pudieron generar los apuntes del vídeo, se usa una sola pasada:', notesErr);
+      }
+
+      // PASO 2: tarjetas a partir de los apuntes.
+      if (videoNotes.length >= 500) {
+        try {
+          const notesCardsResponse = await ai.models.generateContent({
+            model: GEMINI_MODEL,
+            contents: [
+              {
+                text: `${promptText}\n\nAPUNTES DETALLADOS DEL VÍDEO DE YOUTUBE (tu única fuente; cubre todos los tramos de principio a fin):\n=========================================\n${videoNotes}\n=========================================`,
+              },
+            ],
+            config: getGeminiConfig(
+              cardFormat,
+              requestCount,
+              existingCards.length,
+              coreExhaustedPrevious,
+              existingTopicsList,
+              false,
+              pedagogicalMode,
+              docenteFormat,
+              targetAudience,
+              isPracticalMode
+            ),
+          });
+          responseText = notesCardsResponse.text;
+        } catch (notesCardsErr: unknown) {
+          console.warn('Advertencia al generar tarjetas desde los apuntes del vídeo, se usa una sola pasada:', notesCardsErr);
+        }
+      }
+
+      if (!responseText) try {
         const nativeResponse = await ai.models.generateContent({
           model: GEMINI_MODEL,
           contents: [
