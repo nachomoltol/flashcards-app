@@ -1681,7 +1681,7 @@ export function DocumentUploader({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4a,text/plain"
+            accept=".pdf,.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4a,.mp3,.wav,.txt,text/plain"
             className="hidden"
             onChange={(e) => {
               if (e.target.files && e.target.files.length > 0) {
@@ -1849,7 +1849,7 @@ export function DocumentUploader({
 
                     <div>
                       <h4 className="text-sm font-semibold text-neutral-900 dark:text-white tracking-tight">
-                        {t('ai_uploader.drag_drop_title', 'Arrastra y suelta tu archivo aquí')}
+                        {t('ai_uploader.drag_drop_title', 'Arrastra aquí tu documento, audio o vídeo')}
                       </h4>
                       <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
                         {t('ai_uploader.drag_drop_subtitle', 'o haz clic para explorar en tu dispositivo')}

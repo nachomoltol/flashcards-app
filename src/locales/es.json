@@ -327,7 +327,7 @@
     "card_format_label": "Formato de Tarjetas",
     "card_count_label": "Cantidad de Tarjetas",
     "pdf_page_warning": "⚠️ Atención a la numeración: Introduce el número de página que indica el contador superior de tu visor PDF (ej. 96 de 569), NO el número impreso en la esquina de la hoja. Las portadas y prólogos hacen que estos números no coincidan.",
-    "drag_drop_title": "Arrastra y suelta tu archivo aquí",
+    "drag_drop_title": "Arrastra aquí tu documento, audio o vídeo",
     "drag_drop_subtitle": "o haz clic para explorar en tu dispositivo",
     "max_file_size": "Tamaño máximo por archivo: 50 MB • Almacenamiento privado seguro con Supabase RLS",
     "video_hint": "Para vídeos o clases grabadas,",

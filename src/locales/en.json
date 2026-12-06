@@ -327,7 +327,7 @@
     "card_format_label": "Card Format",
     "card_count_label": "Card Quantity",
     "pdf_page_warning": "⚠️ Attention to numbering: Enter the page number indicated by the top counter of your PDF viewer (e.g. 96 of 569), NOT the number printed on the sheet corner. Cover pages and forewords cause these numbers not to match.",
-    "drag_drop_title": "Drag and drop your file here",
+    "drag_drop_title": "Drop your document, audio or video here",
     "drag_drop_subtitle": "or click to browse your device",
     "max_file_size": "Max file size: 50 MB • Secure private storage with Supabase RLS",
     "video_hint": "For videos or recorded lectures,",
