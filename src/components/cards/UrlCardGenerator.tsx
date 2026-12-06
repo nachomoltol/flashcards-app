@@ -305,6 +305,17 @@ export function UrlCardGenerator({
             </button>
           </div>
 
+          <button
+            type="button"
+            onClick={() => {
+              setGeneratedCardsPreview([]);
+              void handleGenerate();
+            }}
+            className="w-full py-3 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-950/20"
+          >
+            {t('url_generator.continue_same_link', 'Seguir generando de este enlace')}
+          </button>
+
           {/* FASE 2: Notificación de Límite de Material Agotado */}
           {materialExhaustedNotice && (
             <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-amber-800 dark:text-amber-200 text-xs sm:text-sm flex items-start gap-3 shadow-lg shadow-amber-950/20 animate-in fade-in">
@@ -369,16 +380,6 @@ export function UrlCardGenerator({
           )}
 
           <div className="pt-2 flex flex-wrap justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setGeneratedCardsPreview([]);
-                void handleGenerate();
-              }}
-              className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-950/20"
-            >
-              {t('url_generator.continue_same_link', 'Seguir generando de este enlace')}
-            </button>
             <button
               type="button"
               onClick={onCancel}
