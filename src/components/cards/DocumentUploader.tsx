@@ -260,6 +260,11 @@ export function DocumentUploader({
   const [generatedCardsPreview, setGeneratedCardsPreview] = useState<GeneratedCard[]>([]);
   const [showPreview, setShowPreview] = useState<boolean>(false);
   const [materialExhaustedNotice, setMaterialExhaustedNotice] = useState<{ generated: number; requested: number } | null>(null);
+  // Fiabilidad: aviso de entrega parcial (por tiempo o por una página que la IA no pudo leer)
+  const [deliveryNotice, setDeliveryNotice] = useState<string | null>(null);
+  // Fiabilidad: tarjetas ya generadas (y cobradas) que no se pudieron guardar; se reintenta sin volver a generar
+  const [pendingSaveCount, setPendingSaveCount] = useState<number | null>(null);
+  const pendingSaveRef = useRef<(() => Promise<boolean>) | null>(null);
   const [examPrintToken, setExamPrintToken] = useState<string | null>(null);
 
   useEffect(() => {
@@ -489,6 +494,24 @@ export function DocumentUploader({
   // Upload to Supabase Storage and process with Gemini Flash using Sliding Window
   const handleProcessDocument = async (overrideCursor?: number) => {
     if (!selectedFile) return;
+
+    // Si hay tarjetas generadas sin guardar, primero se guardan (no se pierden ni se cobra otra generación)
+    if (pendingSaveRef.current) {
+      setErrorMessage(null);
+      setStatus('saving');
+      const ok = await pendingSaveRef.current();
+      if (!ok) {
+        setStatus('idle');
+        setErrorMessage(
+          'Antes de generar más, hay que guardar las tarjetas anteriores y todavía no se ha podido. Comprueba tu conexión y pulsa "Guardar otra vez".'
+        );
+        return;
+      }
+      pendingSaveRef.current = null;
+      setPendingSaveCount(null);
+      return;
+    }
+    setDeliveryNotice(null);
 
     if (!user) {
       setErrorMessage('Debes haber iniciado sesión para subir documentos a Supabase Storage.');
@@ -781,6 +804,10 @@ export function DocumentUploader({
         }
 
         setStatus('idle');
+        // Parada por tiempo o página ilegible sin tarjetas: el reintento empieza en esa página (no se salta nada)
+        if (result.stopReason && typeof result.nextCursorPage === 'number') {
+          setNextCursorPage(result.nextCursorPage);
+        }
         const errorDetail =
           result.error ||
           `El fragmento es demasiado denso para generar ${cardCount} tarjetas en este lote. Por favor, intenta generar una cantidad menor (ej. 10 tarjetas).`;
@@ -799,76 +826,109 @@ export function DocumentUploader({
         cardType: card.cardFormat === 'cloze' ? 'cloze' : 'basic',
         cardFormat: card.cardFormat,
       }));
-      await createCardsBatch(deckId, cardsPayload);
-
-      // Persistir metadatos del Modo Docente en la descripción del mazo si corresponde
-      if (effectivePedagogicalMode === 'didactic') {
-        try {
-          const currentDesc = currentDeck?.description || '';
-          const alreadyMarked =
-            currentDesc.toLowerCase().includes('docente') ||
-            currentDesc.toLowerCase().includes('didactic');
-
-          if (!alreadyMarked) {
-            const updatedDesc = currentDesc
-              ? `${currentDesc} [Modo Docente • ${docenteFormat} • ${targetAudience}]`
-              : `[Modo Docente] Formato: ${docenteFormat} • Audiencia: ${targetAudience}`;
-            await supabase.from('decks').update({ description: updatedDesc }).eq('id', deckId);
+      // Guardado con comprobación: si falla tras 3 intentos, las tarjetas se quedan en memoria
+      // y se ofrece "Guardar otra vez" sin volver a generar (la generación ya está contada).
+      const saveGeneratedCards = async (): Promise<boolean> => {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          const saved = await createCardsBatch(deckId, cardsPayload);
+          if (saved.length > 0) return true;
+          if (attempt < 3) {
+            await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
           }
-        } catch (updateDeckErr) {
-          console.warn('No se pudo actualizar metadatos docentes en el mazo:', updateDeckErr);
         }
-      }
+        return false;
+      };
 
-      // createCardsBatch en useCardStore ya añadió las tarjetas y sincronizó los contadores del mazo en memoria
+      const finishRun = async () => {
+        // Persistir metadatos del Modo Docente en la descripción del mazo si corresponde
+        if (effectivePedagogicalMode === 'didactic') {
+          try {
+            const currentDesc = currentDeck?.description || '';
+            const alreadyMarked =
+              currentDesc.toLowerCase().includes('docente') ||
+              currentDesc.toLowerCase().includes('didactic');
 
-      // ¿Queda más documento por analizar? (si no, se ha llegado al final del rango)
-      const parsedLimitEnd = pageEnd.trim() ? parseInt(pageEnd.trim(), 10) : undefined;
-      const activeLimitEnd =
-        parsedLimitEnd && !isNaN(parsedLimitEnd) ? parsedLimitEnd : (totalPagesForRun || undefined);
-      const hasNextBlock =
-        typeof result.nextCursorPage === 'number' &&
-        !(activeLimitEnd && result.nextCursorPage > activeLimitEnd);
-      const documentFinished = isPageable && !hasNextBlock;
+            if (!alreadyMarked) {
+              const updatedDesc = currentDesc
+                ? `${currentDesc} [Modo Docente • ${docenteFormat} • ${targetAudience}]`
+                : `[Modo Docente] Formato: ${docenteFormat} • Audiencia: ${targetAudience}`;
+              await supabase.from('decks').update({ description: updatedDesc }).eq('id', deckId);
+            }
+          } catch (updateDeckErr) {
+            console.warn('No se pudo actualizar metadatos docentes en el mazo:', updateDeckErr);
+          }
+        }
 
-      // Notificación si el texto se agotó antes de alcanzar el tope solicitado
-      // (no aplica si simplemente se terminó el documento)
-      if (generatedCards.length < cardCount && !documentFinished) {
-        setMaterialExhaustedNotice({
-          generated: generatedCards.length,
-          requested: cardCount,
-        });
+        // createCardsBatch en useCardStore ya añadió las tarjetas y sincronizó los contadores del mazo en memoria
+
+        // ¿Queda más documento por analizar? (si no, se ha llegado al final del rango)
+        const parsedLimitEnd = pageEnd.trim() ? parseInt(pageEnd.trim(), 10) : undefined;
+        const activeLimitEnd =
+          parsedLimitEnd && !isNaN(parsedLimitEnd) ? parsedLimitEnd : (totalPagesForRun || undefined);
+        const hasNextBlock =
+          typeof result.nextCursorPage === 'number' &&
+          !(activeLimitEnd && result.nextCursorPage > activeLimitEnd);
+        const documentFinished = isPageable && !hasNextBlock;
+
+        // Notificación si el texto se agotó antes de alcanzar el tope solicitado
+        // (no aplica si simplemente se terminó el documento)
+        setDeliveryNotice(result.message || null);
+
+        if (generatedCards.length < cardCount && !documentFinished && !result.stopReason) {
+          setMaterialExhaustedNotice({
+            generated: generatedCards.length,
+            requested: cardCount,
+          });
+        } else {
+          setMaterialExhaustedNotice(null);
+        }
+
+        // Una entrega parcial por tiempo o por página ilegible NO significa material agotado:
+        // no se activa el modo minucioso.
+        const isExhausted =
+          !documentFinished &&
+          !result.stopReason &&
+          (Boolean(result.core_exhausted) ||
+            (generatedCards.length < cardCount && generatedCards.length > 0));
+
+        if (isExhausted) {
+          setIsMeticulousPhase(true);
+          if (onMeticulousChange) {
+            onMeticulousChange(true);
+          }
+        }
+        setCoreExhausted(isExhausted);
+        setSuccessCount(generatedCards.length);
+
+        setNextCursorPage(hasNextBlock ? (result.nextCursorPage as number) : null);
+
+        // Tras un "Ajustar a 10" puntual, volver a la cantidad que eligió el usuario
+        if (adjustedFromCountRef.current !== null) {
+          const originalCount = adjustedFromCountRef.current;
+          adjustedFromCountRef.current = null;
+          setCardCount((prev) => (prev === 10 ? originalCount : prev));
+        }
+
+        setStatus('success');
+
+        if (onSuccess) {
+          onSuccess(generatedCards.length);
+        }
+      };
+
+      if (await saveGeneratedCards()) {
+        await finishRun();
       } else {
-        setMaterialExhaustedNotice(null);
-      }
-
-      const isExhausted =
-        !documentFinished &&
-        (Boolean(result.core_exhausted) ||
-          (generatedCards.length < cardCount && generatedCards.length > 0));
-
-      if (isExhausted) {
-        setIsMeticulousPhase(true);
-        if (onMeticulousChange) {
-          onMeticulousChange(true);
-        }
-      }
-      setCoreExhausted(isExhausted);
-      setSuccessCount(generatedCards.length);
-
-      setNextCursorPage(hasNextBlock ? (result.nextCursorPage as number) : null);
-
-      // Tras un "Ajustar a 10" puntual, volver a la cantidad que eligió el usuario
-      if (adjustedFromCountRef.current !== null) {
-        const originalCount = adjustedFromCountRef.current;
-        adjustedFromCountRef.current = null;
-        setCardCount((prev) => (prev === 10 ? originalCount : prev));
-      }
-
-      setStatus('success');
-
-      if (onSuccess) {
-        onSuccess(generatedCards.length);
+        pendingSaveRef.current = async () => {
+          if (!(await saveGeneratedCards())) return false;
+          await finishRun();
+          return true;
+        };
+        setPendingSaveCount(generatedCards.length);
+        setStatus('idle');
+        setErrorMessage(
+          `Se han generado ${generatedCards.length} tarjetas, pero no se han podido guardar (puede ser la conexión). Pulsa "Guardar otra vez": no se gastará otra generación.`
+        );
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error inesperado durante el procesamiento multimodal';
@@ -894,6 +954,9 @@ export function DocumentUploader({
     setErrorMessage(null);
     setGeneratedCardsPreview([]);
     setNextCursorPage(null);
+    setDeliveryNotice(null);
+    pendingSaveRef.current = null;
+    setPendingSaveCount(null);
     setLastStartPage(null);
     setIsPracticalMode(false);
     if (uploadedStorage?.storagePath) {
@@ -1158,7 +1221,32 @@ export function DocumentUploader({
             </div>
           </div>
           <div className="shrink-0 self-end sm:self-center flex flex-wrap items-center gap-2">
-            {currentStep === 4 && selectedFile && status === 'idle' && (
+            {pendingSaveCount !== null && status === 'idle' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const retrySave = pendingSaveRef.current;
+                  if (!retrySave) return;
+                  setErrorMessage(null);
+                  setStatus('saving');
+                  const ok = await retrySave();
+                  if (ok) {
+                    pendingSaveRef.current = null;
+                    setPendingSaveCount(null);
+                  } else {
+                    setStatus('idle');
+                    setErrorMessage(
+                      `Todavía no se han podido guardar las ${pendingSaveCount} tarjetas. Comprueba tu conexión y pulsa "Guardar otra vez".`
+                    );
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 text-xs font-semibold transition active:scale-95 flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>💾</span>
+                <span>Guardar otra vez ({pendingSaveCount})</span>
+              </button>
+            )}
+            {pendingSaveCount === null && currentStep === 4 && selectedFile && status === 'idle' && (
               <button
                 type="button"
                 onClick={() => {
@@ -1171,7 +1259,7 @@ export function DocumentUploader({
                 <span>{t('ai_uploader.retry_same_btn', 'Reintentar con el mismo número')}</span>
               </button>
             )}
-            {cardCount > 10 && (
+            {pendingSaveCount === null && cardCount > 10 && (
               <button
                 type="button"
                 onClick={() => {
@@ -1205,6 +1293,14 @@ export function DocumentUploader({
               {t('ai_uploader.success_title', '¡{count} Tarjetas Generadas y Guardadas!').replace('{count}', String(successCount))}
             </h3>
           </div>
+
+          {/* Fiabilidad: entrega parcial (por tiempo o página ilegible) o examen docente incompleto */}
+          {deliveryNotice && (
+            <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-950 dark:text-sky-200 text-xs text-left flex items-start gap-2 max-w-md mx-auto shadow-xs">
+              <span className="text-sm shrink-0">ℹ️</span>
+              <p className="leading-snug font-medium">{deliveryNotice}</p>
+            </div>
+          )}
 
           {/* FASE 2: Notificación si el texto no contenía más conceptos únicos */}
           {materialExhaustedNotice && (

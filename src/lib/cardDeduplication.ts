@@ -1,3 +1,4 @@
+import { runWithTimeout, classifyGeminiError } from '@/lib/generationReliability';
 import { GoogleGenAI } from '@google/genai';
 import { GEMINI_EMBEDDING_MODEL } from '@/lib/aiConfig';
 import type { GeneratedCard } from '@/types/cards';
@@ -339,6 +340,8 @@ function cosineSimilarity(vecA: number[], vecB: number[]): number {
 /**
  * Genera embeddings vectoriales en lotes utilizando gemini-embedding-001
  */
+const EMBEDDING_CALL_TIMEOUT_MS = 15_000;
+
 async function batchEmbedTexts(
   texts: string[],
   apiKey: string
@@ -350,13 +353,28 @@ async function batchEmbedTexts(
   const BATCH_SIZE = 30;
   const allEmbeddings: number[][] = [];
 
+  // Si un lote agota el tiempo, no se llama más a la IA en esta pasada (se sigue con el filtro léxico)
+  let embeddingsTimedOut = false;
+
   for (let i = 0; i < texts.length; i += BATCH_SIZE) {
     const chunk = texts.slice(i, i + BATCH_SIZE);
+    if (embeddingsTimedOut) {
+      for (let j = 0; j < chunk.length; j++) {
+        allEmbeddings.push([]);
+      }
+      continue;
+    }
     try {
-      const response = await ai.models.embedContent({
-        model: EMBED_MODEL,
-        contents: chunk,
-      });
+      // Tiempo máximo por lote: si vence, se sigue solo con el filtro léxico (nunca bloquea la generación)
+      const response = await runWithTimeout(
+        (signal) =>
+          ai.models.embedContent({
+            model: EMBED_MODEL,
+            contents: chunk,
+            config: { abortSignal: signal },
+          }),
+        EMBEDDING_CALL_TIMEOUT_MS
+      );
 
       if (response && response.embeddings && response.embeddings.length > 0) {
         for (const emb of response.embeddings) {
@@ -370,6 +388,9 @@ async function batchEmbedTexts(
       }
     } catch (err) {
       console.warn(`[Deduplication] Fallo en llamada a batchEmbedContent (chunk ${i}-${i + chunk.length}):`, err);
+      if (classifyGeminiError(err) === 'timeout') {
+        embeddingsTimedOut = true;
+      }
       // Rellenar con arrays vacíos para continuar con el filtro léxico
       for (let j = 0; j < chunk.length; j++) {
         allEmbeddings.push([]);

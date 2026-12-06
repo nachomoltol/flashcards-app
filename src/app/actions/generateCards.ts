@@ -14,6 +14,25 @@ import { randomizeMultipleChoiceCard, stripOptionPrefix, sanitizeCardFrontText }
 import { deduplicateCandidateCards } from '@/lib/cardDeduplication';
 import { generateExhaustiveSummaryFromRawText } from '@/app/actions/generateDeckSummary';
 import { GEMINI_DEFAULT_MODEL } from '@/lib/aiConfig';
+import {
+  createGenerationClock,
+  createGenerationMetrics,
+  classifyGeminiError,
+  isRetryableFailure,
+  retryDelayMs,
+  runWithTimeout,
+  sleep,
+  GeminiCallError,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  EXTENDED_MAX_OUTPUT_TOKENS,
+  MIN_CALL_WINDOW_MS,
+  PAGE_CALL_TIMEOUT_MS,
+  MULTI_PAGE_CALL_TIMEOUT_MS,
+  TEXT_CALL_TIMEOUT_MS,
+  type GenerationClock,
+  type GenerationMetrics,
+  type GeminiFailureKind,
+} from '@/lib/generationReliability';
 import { isAdminEmail, isTestDevice } from '@/lib/config/whitelist';
 import {
   PRACTICAL_MODE_DIRECTIVE,
@@ -1181,7 +1200,10 @@ interface ParsedGeminiBatch {
  * Parsea y valida de forma resiliente la respuesta JSON de Gemini para un lote individual.
  * Elimina bloques de formato markdown si están presentes y extrae el array de tarjetas, inventario factual y estado de agotamiento troncal.
  */
-function parseGeminiBatchResponse(rawText: string | undefined): ParsedGeminiBatch {
+function parseGeminiBatchResponse(
+  rawText: string | undefined,
+  allowEmptyCards = false
+): ParsedGeminiBatch {
   if (!rawText || !rawText.trim()) {
     throw new Error('Gemini no devolvió contenido de texto.');
   }
@@ -1249,7 +1271,12 @@ function parseGeminiBatchResponse(rawText: string | undefined): ParsedGeminiBatc
     throw new Error('El JSON devuelto no contiene un array de tarjetas válido.');
   }
 
-  if (cards.length === 0 && !coreExhausted && pageClassification !== 'review_or_case_exercises') {
+  if (
+    !allowEmptyCards &&
+    cards.length === 0 &&
+    !coreExhausted &&
+    pageClassification !== 'review_or_case_exercises'
+  ) {
     throw new Error('El array de tarjetas devuelto por Gemini está vacío.');
   }
 
@@ -1260,6 +1287,207 @@ function parseGeminiBatchResponse(rawText: string | undefined): ParsedGeminiBatc
     conceptosIdentificados,
     inventarioFactual,
   };
+}
+
+type GeminiGenerateRequest = Parameters<GoogleGenAI['models']['generateContent']>[0];
+
+const BLOCKED_FINISH_REASONS = new Set([
+  'SAFETY',
+  'RECITATION',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+  'IMAGE_SAFETY',
+]);
+
+type GeminiJsonCallResult =
+  | { ok: true; parsed: ParsedGeminiBatch; blocked?: boolean }
+  | { ok: false; kind: GeminiFailureKind; message: string };
+
+/**
+ * Llamada a Gemini con tiempo máximo, detección de respuesta cortada y como mucho 1 reintento.
+ * - Reintenta solo fallos transitorios (saturación, red, tiempo agotado, JSON roto o respuesta cortada).
+ * - Si la respuesta llegó cortada por longitud, el reintento amplía el límite de longitud.
+ * - Una página sin tarjetas (p. ej. de repaso o sin relación con el enfoque) NO es un fallo.
+ * - Nunca lanza: devuelve ok:false para que el llamador decida (parar y dejar el marcapáginas ahí).
+ */
+async function callGeminiJson(
+  ai: GoogleGenAI,
+  request: GeminiGenerateRequest,
+  opts: {
+    clock: GenerationClock;
+    metrics: GenerationMetrics;
+    timeoutMs: number;
+    label: string;
+    allowRetry?: boolean;
+  }
+): Promise<GeminiJsonCallResult> {
+  const maxAttempts = opts.allowRetry === false ? 1 : 2;
+  let maxOutputTokens = request.config?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  let lastKind: GeminiFailureKind = 'timeout';
+  let lastMessage = 'No quedaba tiempo para llamar a la IA.';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (attempt > 1) {
+      if (opts.clock.remainingHardMs() <= 0) break;
+      const delay = retryDelayMs(lastKind);
+      if (opts.clock.remainingCallWindowMs() - delay < MIN_CALL_WINDOW_MS) break;
+      opts.metrics.retries++;
+      await sleep(delay);
+    }
+
+    const callWindow = Math.min(opts.timeoutMs, opts.clock.remainingCallWindowMs());
+    if (callWindow < MIN_CALL_WINDOW_MS) break;
+
+    opts.metrics.calls++;
+    try {
+      const response = await runWithTimeout(
+        (signal) =>
+          ai.models.generateContent({
+            ...request,
+            config: { ...(request.config || {}), maxOutputTokens, abortSignal: signal },
+          }),
+        callWindow
+      );
+
+      const finishReason = String(response.candidates?.[0]?.finishReason || '');
+      if (response.promptFeedback?.blockReason || BLOCKED_FINISH_REASONS.has(finishReason)) {
+        opts.metrics.blocked++;
+        console.warn(
+          `[Fiabilidad IA] ${opts.label}: la IA bloqueó la respuesta (${response.promptFeedback?.blockReason || finishReason}). Se trata como sin tarjetas.`
+        );
+        return {
+          ok: true,
+          blocked: true,
+          parsed: { cards: [], coreExhausted: false },
+        };
+      }
+
+      if (finishReason === 'MAX_TOKENS') {
+        opts.metrics.truncations++;
+        throw new GeminiCallError(
+          'truncated',
+          `Respuesta cortada por longitud (límite ${maxOutputTokens}).`
+        );
+      }
+
+      const text = response.text;
+      if (!text || !text.trim()) {
+        throw new GeminiCallError('transient', 'La IA devolvió una respuesta vacía.');
+      }
+
+      let parsed: ParsedGeminiBatch;
+      try {
+        parsed = parseGeminiBatchResponse(text, true);
+      } catch (parseErr) {
+        throw new GeminiCallError(
+          'bad_json',
+          `Respuesta de la IA ilegible: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`
+        );
+      }
+      return { ok: true, parsed };
+    } catch (err) {
+      lastKind = classifyGeminiError(err);
+      lastMessage = err instanceof Error ? err.message : String(err);
+      if (lastKind === 'timeout') opts.metrics.timeouts++;
+      if (lastKind === 'truncated') maxOutputTokens = EXTENDED_MAX_OUTPUT_TOKENS;
+      console.warn(
+        `[Fiabilidad IA] ${opts.label}: intento ${attempt}/${maxAttempts} falló (${lastKind}): ${lastMessage}`
+      );
+      if (!isRetryableFailure(lastKind)) break;
+    }
+  }
+
+  opts.metrics.failedCalls++;
+  return { ok: false, kind: lastKind, message: lastMessage };
+}
+
+/**
+ * Variante para flujos que analizan la respuesta por su cuenta (tema y texto plano):
+ * tiempo máximo, respuesta cortada => reintento con más longitud, y 1 reintento ante fallos transitorios.
+ * Lanza el último error si no lo consigue (el llamador ya lo gestiona).
+ */
+async function callGeminiRaw(
+  ai: GoogleGenAI,
+  request: GeminiGenerateRequest,
+  opts: { clock: GenerationClock; metrics: GenerationMetrics; timeoutMs: number; label: string }
+) {
+  let maxOutputTokens = request.config?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  let lastError: unknown = new GeminiCallError('timeout', 'No quedaba tiempo para llamar a la IA.');
+  let lastKind: GeminiFailureKind = 'timeout';
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (attempt > 1) {
+      const delay = retryDelayMs(lastKind);
+      if (
+        opts.clock.remainingHardMs() <= 0 ||
+        opts.clock.remainingCallWindowMs() - delay < MIN_CALL_WINDOW_MS
+      ) {
+        break;
+      }
+      opts.metrics.retries++;
+      await sleep(delay);
+    }
+    const callWindow = Math.min(opts.timeoutMs, opts.clock.remainingCallWindowMs());
+    if (callWindow < MIN_CALL_WINDOW_MS) break;
+    opts.metrics.calls++;
+    try {
+      const response = await runWithTimeout(
+        (signal) =>
+          ai.models.generateContent({
+            ...request,
+            config: { ...(request.config || {}), maxOutputTokens, abortSignal: signal },
+          }),
+        callWindow
+      );
+      if (String(response.candidates?.[0]?.finishReason || '') === 'MAX_TOKENS') {
+        opts.metrics.truncations++;
+        throw new GeminiCallError(
+          'truncated',
+          `Respuesta cortada por longitud (límite ${maxOutputTokens}).`
+        );
+      }
+      return response;
+    } catch (err) {
+      lastError = err;
+      lastKind = classifyGeminiError(err);
+      if (lastKind === 'timeout') opts.metrics.timeouts++;
+      if (lastKind === 'truncated') maxOutputTokens = EXTENDED_MAX_OUTPUT_TOKENS;
+      console.warn(
+        `[Fiabilidad IA] ${opts.label}: intento ${attempt}/2 falló (${lastKind}): ${err instanceof Error ? err.message : String(err)}`
+      );
+      if (!isRetryableFailure(lastKind)) break;
+    }
+  }
+  opts.metrics.failedCalls++;
+  throw lastError;
+}
+
+/** Registro de una línea por generación para Vercel (sin datos personales). */
+function logGenerationMetrics(entry: Record<string, unknown>): void {
+  try {
+    console.log(`[GEN_METRICS] ${JSON.stringify(entry)}`);
+  } catch {
+    // Nunca debe romper la generación
+  }
+}
+
+function buildStopErrorMessage(reason: 'time_budget' | 'page_failed', page: number): string {
+  if (reason === 'time_budget') {
+    return `El documento está tardando más de lo normal y no ha dado tiempo a sacar tarjetas. No se ha gastado ninguna generación. Pulsa "Generar" de nuevo para seguir desde la pág. ${page}.`;
+  }
+  return `La IA no ha podido leer la pág. ${page} (puede estar saturada en este momento). No se ha gastado ninguna generación. Espera un momento y vuelve a intentarlo desde la pág. ${page}.`;
+}
+
+function buildPartialDeliveryMessage(
+  reason: 'time_budget' | 'page_failed',
+  delivered: number,
+  nextPage?: number
+): string {
+  const resume = typeof nextPage === 'number' ? ` La siguiente tanda seguirá desde la pág. ${nextPage}, sin saltarse nada.` : '';
+  if (reason === 'time_budget') {
+    return `Te entregamos ${delivered} tarjetas para no hacerte esperar más: el documento es denso.${resume}`;
+  }
+  return `Te entregamos ${delivered} tarjetas: la IA no pudo leer la página siguiente en este momento.${resume}`;
 }
 
 /**
@@ -1671,6 +1899,8 @@ export async function generateCardsAction(
   deviceId?: string,
   accessToken?: string
 ): Promise<GenerateCardsResult> {
+  const clock = createGenerationClock();
+  const metrics = createGenerationMetrics();
   const cleanTopic = topic.trim();
   if (!cleanTopic) {
     return { success: false, error: 'Por favor introduce un tema para generar tarjetas.' };
@@ -1774,7 +2004,7 @@ ${languageDirective}`;
       );
 
       const [res1, res2] = await Promise.allSettled([
-        ai.models.generateContent({
+        callGeminiRaw(ai, {
           model: GEMINI_MODEL,
           contents: prompt1,
           config: getGeminiConfig(
@@ -1789,8 +2019,8 @@ ${languageDirective}`;
             targetAudience,
             isPracticalMode
           ),
-        }),
-        ai.models.generateContent({
+        }, { clock, metrics, timeoutMs: TEXT_CALL_TIMEOUT_MS, label: 'Tema lote 1' }),
+        callGeminiRaw(ai, {
           model: GEMINI_MODEL,
           contents: prompt2,
           config: getGeminiConfig(
@@ -1805,7 +2035,7 @@ ${languageDirective}`;
             targetAudience,
             isPracticalMode
           ),
-        }),
+        }, { clock, metrics, timeoutMs: TEXT_CALL_TIMEOUT_MS, label: 'Tema lote 2' }),
       ]);
 
       let b1Exhausted = false;
@@ -1845,7 +2075,10 @@ ${languageDirective}`;
         const formatSuffix = cardFormat === 'multiple_choice' ? ' tipo test' : '';
         return {
           success: false,
-          error: `El tema es demasiado denso para ${targetCount} tarjetas${formatSuffix}. Por favor, intenta generar ${suggestedCount}.`,
+          error:
+            res1.status === 'rejected' && res2.status === 'rejected'
+              ? 'La IA está saturada en este momento y no ha respondido. No se ha gastado ninguna generación. Vuelve a intentarlo en unos segundos.'
+              : `El tema es demasiado denso para ${targetCount} tarjetas${formatSuffix}. Por favor, intenta generar ${suggestedCount}.`,
         };
       }
 
@@ -1874,7 +2107,7 @@ La integridad estructural del JSON es prioridad absoluta y DEBES devolver un obj
 
 ${languageDirective}`;
 
-      const response = await ai.models.generateContent({
+      const response = await callGeminiRaw(ai, {
         model: GEMINI_MODEL,
         contents: prompt,
         config: getGeminiConfig(
@@ -1889,7 +2122,7 @@ ${languageDirective}`;
           targetAudience,
           isPracticalMode
         ),
-      });
+      }, { clock, metrics, timeoutMs: TEXT_CALL_TIMEOUT_MS, label: 'Tema' });
 
       try {
         const parsed = parseGeminiBatchResponse(response.text);
@@ -1951,6 +2184,32 @@ ${languageDirective}`;
       coreExhausted = true;
     }
 
+    const temaMetrics = {
+      source: 'tema',
+      docente: isDocenteMode,
+      exhaustive: false,
+      format: cardFormat,
+      requested: targetCount,
+      candidates: candidateCards.length,
+      duplicatesRemoved: duplicateCount,
+      existingInDeck: existingCards.length,
+      elapsedMs: clock.elapsedMs(),
+      ...metrics,
+    };
+
+    // Nunca se cobra una generación que no entrega tarjetas
+    if (processedCards.length === 0) {
+      logGenerationMetrics({ ...temaMetrics, delivered: 0, stopReason: 'no_cards' });
+      return {
+        success: false,
+        core_exhausted: true,
+        error:
+          'Todas las tarjetas nuevas ya estaban en el mazo. Prueba con un tema más concreto. No se ha gastado ninguna generación.',
+      };
+    }
+
+    logGenerationMetrics({ ...temaMetrics, delivered: processedCards.length, stopReason: 'completed' });
+
     // Registrar uso en api_limits tras generación exitosa (nunca se regalan créditos)
     if (apiCheck) {
       await recordApiUsage(apiCheck.userId, apiCheck.deviceId);
@@ -1967,7 +2226,7 @@ ${languageDirective}`;
     console.error('Error in generateCardsAction:', err);
     return {
       success: false,
-      error: `Error al generar tarjetas con Gemini: ${message}`,
+      error: `No se pudieron generar las tarjetas (la IA no respondió bien). No se ha gastado ninguna generación. Detalle: ${message}`,
     };
   }
 }
@@ -2058,6 +2317,9 @@ function sanitizeStoragePath(
 export async function generateCardsFromDocumentAction(
   input: MultimodalDocumentInput
 ): Promise<GenerateCardsResult> {
+  // Reloj y métricas de fiabilidad (se cuentan desde que llega la petición)
+  const clock = createGenerationClock();
+  const metrics = createGenerationMetrics();
   const {
     deckId,
     storagePath,
@@ -2462,6 +2724,11 @@ Devuelve un objeto JSON estructurado con:
       let tarjetasAcumuladas: GeneratedCard[] = [];
       const accumulatedHistory: ExistingCardHistoryItem[] = [...existingCards];
       let lastProcessedPage = startPage;
+      // Fiabilidad: motivo de parada anticipada y página desde la que hay que seguir (nunca se salta una página)
+      let stopReason: 'time_budget' | 'page_failed' | undefined;
+      let resumeFromPage: number | undefined;
+      let pageFailure: { page: number; kind: GeminiFailureKind } | undefined;
+      let docenteIncomplete = false;
 
       if (isDocenteMode) {
         // 4A. MOTOR DE CHUNKING Y BATCHING MATEMÁTICO (EXCLUSIVO MODO DOCENTE / EVALUACIÓN BLOOM):
@@ -2476,6 +2743,13 @@ Devuelve un objeto JSON estructurado con:
         );
 
         for (const chunk of chunks) {
+          if (clock.remainingHardMs() <= 0) {
+            docenteIncomplete = true;
+            console.log(
+              `[Fiabilidad] Reloj (Modo Docente): sin tiempo para el bloque ${chunk.chunkIndex + 1}/${chunk.totalChunks} a los ${Math.round(clock.elapsedMs() / 1000)} s.`
+            );
+            break;
+          }
           lastProcessedPage = chunk.endPage;
           const currentChunkQuota = Math.max(1, chunk.quota + deficitCarryOver);
           const requestChunkQuota = currentChunkQuota + 2;
@@ -2520,31 +2794,39 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
           let chunkCandidateCards: GeneratedCard[] = [];
 
           try {
-            const chunkResponse = await ai.models.generateContent({
-              model: GEMINI_MODEL,
-              contents: [
-                {
-                  inlineData: {
-                    data: chunkBase64,
-                    mimeType: 'application/pdf',
+            const chunkCall = await callGeminiJson(
+              ai,
+              {
+                model: GEMINI_MODEL,
+                contents: [
+                  {
+                    inlineData: {
+                      data: chunkBase64,
+                      mimeType: 'application/pdf',
+                    },
                   },
+                  {
+                    text: chunkUserPrompt,
+                  },
+                ],
+                config: {
+                  systemInstruction: currentChunkSystemPrompt,
+                  temperature: isExhaustiveMode ? 0.1 : 0.15,
+                  responseMimeType: 'application/json',
+                  responseJsonSchema: unifiedExtractionSchema,
                 },
-                {
-                  text: chunkUserPrompt,
-                },
-              ],
-              config: {
-                systemInstruction: currentChunkSystemPrompt,
-                temperature: isExhaustiveMode ? 0.1 : 0.15,
-                responseMimeType: 'application/json',
-                responseJsonSchema: unifiedExtractionSchema,
-                maxOutputTokens: 8192,
               },
-            });
+              {
+                clock,
+                metrics,
+                timeoutMs: MULTI_PAGE_CALL_TIMEOUT_MS,
+                label: `PDF docente bloque ${chunk.chunkIndex + 1}`,
+              }
+            );
 
-            if (chunkResponse.text) {
+            if (chunkCall.ok) {
               try {
-                const parsed = parseGeminiBatchResponse(chunkResponse.text);
+                const parsed = chunkCall.parsed;
                 chunkCandidateCards = parsed.cards || [];
                 console.log(
                   `[Motor Chunking PDF - Modo Docente] Bloque ${chunk.chunkIndex + 1}: Gemini devolvió ${chunkCandidateCards.length} tarjetas brutas.`
@@ -2615,7 +2897,12 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
         }
 
         // Pase de rescate (Top-Up) de 1 iteración si tras todos los bloques aún faltan preguntas para alcanzar targetCount
-        if (tarjetasAcumuladas.length < targetCount) {
+        // El Modo Docente no usa marcapáginas: si faltó tiempo se avisa en el mensaje final.
+        lastProcessedPage = finalPage;
+
+        if (tarjetasAcumuladas.length < targetCount && clock.remainingHardMs() <= 0) {
+          docenteIncomplete = true;
+        } else if (tarjetasAcumuladas.length < targetCount) {
           const missing = targetCount - tarjetasAcumuladas.length + 2;
           console.log(
             `[Motor Chunking PDF - Modo Docente] Pase Top-Up activado: faltan ${targetCount - tarjetasAcumuladas.length} tarjetas (solicitando ${missing} adicionales sobre págs ${startPage}-${finalPage}).`
@@ -2635,30 +2922,39 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
 
             const rescueUserPrompt = `Analiza el rango completo (Páginas ${startPage} a ${finalPage}) del documento adjunto y genera exactamente ${missing} preguntas adicionales en "cards" con formato de evaluación docente "${docenteFormat}" que no repitan las preguntas ya formuladas. Aplica el Modo Docente / Didáctico sin metadatos de aula.`;
 
-            const rescueResponse = await ai.models.generateContent({
-              model: GEMINI_MODEL,
-              contents: [
-                {
-                  inlineData: {
-                    data: rescueBase64,
-                    mimeType: 'application/pdf',
+            const rescueCall = await callGeminiJson(
+              ai,
+              {
+                model: GEMINI_MODEL,
+                contents: [
+                  {
+                    inlineData: {
+                      data: rescueBase64,
+                      mimeType: 'application/pdf',
+                    },
                   },
+                  {
+                    text: rescueUserPrompt,
+                  },
+                ],
+                config: {
+                  systemInstruction: `${singlePageSystemPrompt}${rescueHistoryDirective}${rescueQuotaMandate}`,
+                  temperature: 0.2,
+                  responseMimeType: 'application/json',
+                  responseJsonSchema: unifiedExtractionSchema,
                 },
-                {
-                  text: rescueUserPrompt,
-                },
-              ],
-              config: {
-                systemInstruction: `${singlePageSystemPrompt}${rescueHistoryDirective}${rescueQuotaMandate}`,
-                temperature: 0.2,
-                responseMimeType: 'application/json',
-                responseJsonSchema: unifiedExtractionSchema,
-                maxOutputTokens: 8192,
               },
-            });
+              {
+                clock,
+                metrics,
+                timeoutMs: MULTI_PAGE_CALL_TIMEOUT_MS,
+                label: 'PDF docente repesca',
+                allowRetry: false,
+              }
+            );
 
-            if (rescueResponse.text) {
-              const parsedRescue = parseGeminiBatchResponse(rescueResponse.text);
+            if (rescueCall.ok) {
+              const parsedRescue = rescueCall.parsed;
               let rescueCandidates = parsedRescue.cards || [];
               for (const card of rescueCandidates) {
                 if (!card.front || FORMAT_LABEL_REGEX.test(card.front.trim())) {
@@ -2712,6 +3008,19 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
         );
 
         while (tarjetasAcumuladas.length < targetCount && currentPage <= finalPage) {
+          // Reloj: si ya hay tarjetas y se pasó el presupuesto blando, o se agotó el duro,
+          // se entrega lo que hay y el marcapáginas apunta a esta página (no procesada).
+          if (
+            (tarjetasAcumuladas.length > 0 && !clock.withinSoftBudget()) ||
+            clock.remainingHardMs() <= 0
+          ) {
+            stopReason = 'time_budget';
+            resumeFromPage = currentPage;
+            console.log(
+              `[Fiabilidad] Reloj: parada a los ${Math.round(clock.elapsedMs() / 1000)} s antes de la pág. ${currentPage} con ${tarjetasAcumuladas.length} tarjetas.`
+            );
+            break;
+          }
           lastProcessedPage = currentPage;
           const remainingToTarget = targetCount - tarjetasAcumuladas.length;
 
@@ -2787,31 +3096,41 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
           let pageCandidateCards: GeneratedCard[] = [];
 
           try {
-            const pageResponse = await ai.models.generateContent({
-              model: GEMINI_MODEL,
-              contents: [
-                {
-                  inlineData: {
-                    data: singlePageBase64,
-                    mimeType: 'application/pdf',
+            const pageCall = await callGeminiJson(
+              ai,
+              {
+                model: GEMINI_MODEL,
+                contents: [
+                  {
+                    inlineData: {
+                      data: singlePageBase64,
+                      mimeType: 'application/pdf',
+                    },
                   },
+                  {
+                    text: pageUserPrompt,
+                  },
+                ],
+                config: {
+                  systemInstruction: currentPageSystemPrompt,
+                  temperature: 0.15,
+                  responseMimeType: 'application/json',
+                  responseJsonSchema: unifiedExtractionSchema,
                 },
-                {
-                  text: pageUserPrompt,
-                },
-              ],
-              config: {
-                systemInstruction: currentPageSystemPrompt,
-                temperature: 0.15,
-                responseMimeType: 'application/json',
-                responseJsonSchema: unifiedExtractionSchema,
-                maxOutputTokens: 8192,
               },
-            });
+              {
+                clock,
+                metrics,
+                timeoutMs: PAGE_CALL_TIMEOUT_MS,
+                label: `PDF pág. ${currentPage}`,
+              }
+            );
 
-            if (pageResponse.text) {
+            if (!pageCall.ok) {
+              pageFailure = { page: currentPage, kind: pageCall.kind };
+            } else {
               try {
-                const parsed = parseGeminiBatchResponse(pageResponse.text);
+                const parsed = pageCall.parsed;
                 let rawCards = parsed.cards || [];
 
                 // Criba programática instantánea de relleno por autoclasificación C_trivial_filler (omitida en Verso Libre)
@@ -2880,6 +3199,13 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
           }
 
           // Acumulación y Deduplicación rápida (con gatekeeper vectorial habilitado)
+          if (pageFailure) {
+            // La página falló tras el reintento: no se salta. Se entrega lo que hay y se sigue desde aquí.
+            stopReason = 'page_failed';
+            resumeFromPage = currentPage;
+            break;
+          }
+
           if (pageCandidateCards.length > 0) {
             const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
               candidateCards: pageCandidateCards,
@@ -2933,7 +3259,21 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
       }
 
       if (tarjetasAcumuladas.length === 0) {
-        const hasReachedEnd = lastProcessedPage >= finalPage;
+        logGenerationMetrics({
+          source: 'pdf',
+          docente: isDocenteMode,
+          exhaustive: isExhaustiveMode,
+          format: isDocenteMode ? docenteFormat : cardFormat,
+          requested: targetCount,
+          delivered: 0,
+          startPage,
+          lastProcessedPage,
+          finalPage,
+          elapsedMs: clock.elapsedMs(),
+          stopReason: stopReason || 'no_cards',
+          ...metrics,
+        });
+        const hasReachedEnd = !stopReason && lastProcessedPage >= finalPage;
         if (hasReachedEnd && existingCards.length > 0) {
           return {
             success: true,
@@ -2946,8 +3286,11 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
         }
         return {
           success: false,
-          error: `No se pudieron extraer tarjetas únicas del rango procesado (págs. ${startPage} a ${lastProcessedPage}). Comprueba que las páginas contengan texto con información relevante y no estén ya en el mazo.`,
-          nextCursorPage: hasReachedEnd ? undefined : lastProcessedPage + 1,
+          error: stopReason
+            ? buildStopErrorMessage(stopReason, resumeFromPage ?? startPage)
+            : `No se pudieron extraer tarjetas únicas del rango procesado (págs. ${startPage} a ${lastProcessedPage}). Comprueba que las páginas contengan texto con información relevante y no estén ya en el mazo.`,
+          stopReason,
+          nextCursorPage: resumeFromPage ?? (hasReachedEnd ? undefined : lastProcessedPage + 1),
           startCursorPage: startPage,
         };
       }
@@ -2960,17 +3303,56 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
         isDocenteMode
       );
 
+      // Nunca se cobra una generación que no entrega tarjetas
+      if (processedCards.length === 0) {
+        logGenerationMetrics({
+          source: 'pdf',
+          docente: isDocenteMode,
+          exhaustive: isExhaustiveMode,
+          format: isDocenteMode ? docenteFormat : cardFormat,
+          requested: targetCount,
+          delivered: 0,
+          startPage,
+          lastProcessedPage,
+          elapsedMs: clock.elapsedMs(),
+          stopReason: stopReason || 'no_valid_cards',
+          ...metrics,
+        });
+        return {
+          success: false,
+          error: stopReason
+            ? buildStopErrorMessage(stopReason, resumeFromPage ?? startPage)
+            : 'La IA no devolvió tarjetas válidas para este tramo. No se ha gastado ninguna generación.',
+          stopReason,
+          nextCursorPage: resumeFromPage ?? startPage,
+          startCursorPage: startPage,
+        };
+      }
+
       // Registrar uso en api_limits (1 crédito gastado por tirada exitosa)
       if (apiCheck) {
         await recordApiUsage(apiCheck.userId, apiCheck.deviceId);
       }
 
-      const hasReachedEnd = lastProcessedPage >= finalPage;
+      logGenerationMetrics({
+        source: 'pdf',
+        docente: isDocenteMode,
+        exhaustive: isExhaustiveMode,
+        format: isDocenteMode ? docenteFormat : cardFormat,
+        requested: targetCount,
+        delivered: processedCards.length,
+        startPage,
+        lastProcessedPage,
+        finalPage,
+        elapsedMs: clock.elapsedMs(),
+        stopReason: stopReason || (docenteIncomplete ? 'docente_time_budget' : 'completed'),
+        ...metrics,
+      });
+
+      const hasReachedEnd = !stopReason && lastProcessedPage >= finalPage;
       const isExhausted = hasReachedEnd;
 
-      const nextCursor = hasReachedEnd
-        ? undefined
-        : lastProcessedPage + 1;
+      const nextCursor = resumeFromPage ?? (hasReachedEnd ? undefined : lastProcessedPage + 1);
 
       // Retorno del Cursor (El Marcapáginas):
       // El Server Action debe devolver al cliente la página exacta para la siguiente extracción (nextCursorPage).
@@ -2980,6 +3362,12 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
         cards: processedCards,
         nextCursorPage: nextCursor,
         startCursorPage: startPage,
+        stopReason,
+        message: stopReason
+          ? buildPartialDeliveryMessage(stopReason, processedCards.length, nextCursor)
+          : docenteIncomplete
+            ? `El examen tiene ${processedCards.length} preguntas de las ${targetCount} pedidas: el documento tardó más de lo normal en procesarse. Puedes generar otro examen para completar.`
+            : undefined,
       };
     }
 
@@ -3138,6 +3526,11 @@ Devuelve un objeto JSON estructurado con:
       let tarjetasAcumuladas: GeneratedCard[] = [];
       const accumulatedHistory: ExistingCardHistoryItem[] = [...existingCards];
       let lastProcessedPage = startPage;
+      // Fiabilidad: motivo de parada anticipada y página desde la que hay que seguir (nunca se salta una página)
+      let stopReason: 'time_budget' | 'page_failed' | undefined;
+      let resumeFromPage: number | undefined;
+      let pageFailure: { page: number; kind: GeminiFailureKind } | undefined;
+      let docenteIncomplete = false;
 
       if (isDocenteMode) {
         // 4A. MOTOR DE CHUNKING Y BATCHING MATEMÁTICO DOCX (MODO DOCENTE):
@@ -3152,6 +3545,13 @@ Devuelve un objeto JSON estructurado con:
         );
 
         for (const chunk of chunks) {
+          if (clock.remainingHardMs() <= 0) {
+            docenteIncomplete = true;
+            console.log(
+              `[Fiabilidad] Reloj (Modo Docente): sin tiempo para el bloque ${chunk.chunkIndex + 1}/${chunk.totalChunks} a los ${Math.round(clock.elapsedMs() / 1000)} s.`
+            );
+            break;
+          }
           lastProcessedPage = chunk.endPage;
           const currentChunkQuota = Math.max(1, chunk.quota + deficitCarryOver);
           const requestChunkQuota = currentChunkQuota + 2;
@@ -3229,21 +3629,29 @@ ${chunkText}`;
           let chunkCandidateCards: GeneratedCard[] = [];
 
           try {
-            const chunkResponse = await ai.models.generateContent({
-              model: GEMINI_MODEL,
-              contents: geminiContentParts,
-              config: {
-                systemInstruction: currentChunkSystemPrompt,
-                temperature: isExhaustiveMode ? 0.1 : 0.15,
-                responseMimeType: 'application/json',
-                responseJsonSchema: unifiedExtractionSchema,
-                maxOutputTokens: 8192,
+            const chunkCall = await callGeminiJson(
+              ai,
+              {
+                model: GEMINI_MODEL,
+                contents: geminiContentParts,
+                config: {
+                  systemInstruction: currentChunkSystemPrompt,
+                  temperature: isExhaustiveMode ? 0.1 : 0.15,
+                  responseMimeType: 'application/json',
+                  responseJsonSchema: unifiedExtractionSchema,
+                },
               },
-            });
+              {
+                clock,
+                metrics,
+                timeoutMs: MULTI_PAGE_CALL_TIMEOUT_MS,
+                label: `Word docente bloque ${chunk.chunkIndex + 1}`,
+              }
+            );
 
-            if (chunkResponse.text) {
+            if (chunkCall.ok) {
               try {
-                const parsed = parseGeminiBatchResponse(chunkResponse.text);
+                const parsed = chunkCall.parsed;
                 chunkCandidateCards = parsed.cards || [];
                 console.log(
                   `[Motor Chunking DOCX - Modo Docente] Bloque ${chunk.chunkIndex + 1}: Gemini devolvió ${chunkCandidateCards.length} tarjetas brutas.`
@@ -3314,7 +3722,12 @@ ${chunkText}`;
         }
 
         // Pase de rescate (Top-Up) de 1 iteración si tras todos los bloques aún faltan preguntas para alcanzar targetCount
-        if (tarjetasAcumuladas.length < targetCount) {
+        // El Modo Docente no usa marcapáginas: si faltó tiempo se avisa en el mensaje final.
+        lastProcessedPage = finalPage;
+
+        if (tarjetasAcumuladas.length < targetCount && clock.remainingHardMs() <= 0) {
+          docenteIncomplete = true;
+        } else if (tarjetasAcumuladas.length < targetCount) {
           const missing = targetCount - tarjetasAcumuladas.length + 2;
           console.log(
             `[Motor Chunking DOCX - Modo Docente] Pase Top-Up activado: faltan ${targetCount - tarjetasAcumuladas.length} tarjetas (solicitando ${missing} adicionales sobre págs virtuales ${startPage}-${finalPage}).`
@@ -3337,20 +3750,29 @@ ${chunkText}`;
 --- TEXTO DEL DOCUMENTO (Páginas Virtuales ${startPage} a ${finalPage}) ---
 ${rescueText}`;
 
-            const rescueResponse = await ai.models.generateContent({
-              model: GEMINI_MODEL,
-              contents: [{ text: rescueUserPrompt }],
-              config: {
-                systemInstruction: `${singlePageSystemPrompt}${rescueHistoryDirective}${rescueQuotaMandate}`,
-                temperature: 0.2,
-                responseMimeType: 'application/json',
-                responseJsonSchema: unifiedExtractionSchema,
-                maxOutputTokens: 8192,
+            const rescueCall = await callGeminiJson(
+              ai,
+              {
+                model: GEMINI_MODEL,
+                contents: [{ text: rescueUserPrompt }],
+                config: {
+                  systemInstruction: `${singlePageSystemPrompt}${rescueHistoryDirective}${rescueQuotaMandate}`,
+                  temperature: 0.2,
+                  responseMimeType: 'application/json',
+                  responseJsonSchema: unifiedExtractionSchema,
+                },
               },
-            });
+              {
+                clock,
+                metrics,
+                timeoutMs: MULTI_PAGE_CALL_TIMEOUT_MS,
+                label: 'Word docente repesca',
+                allowRetry: false,
+              }
+            );
 
-            if (rescueResponse.text) {
-              const parsedRescue = parseGeminiBatchResponse(rescueResponse.text);
+            if (rescueCall.ok) {
+              const parsedRescue = rescueCall.parsed;
               let rescueCandidates = parsedRescue.cards || [];
               for (const card of rescueCandidates) {
                 if (!card.front || FORMAT_LABEL_REGEX.test(card.front.trim())) {
@@ -3404,6 +3826,19 @@ ${rescueText}`;
         );
 
         while (tarjetasAcumuladas.length < targetCount && currentPage <= finalPage) {
+          // Reloj: si ya hay tarjetas y se pasó el presupuesto blando, o se agotó el duro,
+          // se entrega lo que hay y el marcapáginas apunta a esta página (no procesada).
+          if (
+            (tarjetasAcumuladas.length > 0 && !clock.withinSoftBudget()) ||
+            clock.remainingHardMs() <= 0
+          ) {
+            stopReason = 'time_budget';
+            resumeFromPage = currentPage;
+            console.log(
+              `[Fiabilidad] Reloj: parada a los ${Math.round(clock.elapsedMs() / 1000)} s antes de la pág. ${currentPage} con ${tarjetasAcumuladas.length} tarjetas.`
+            );
+            break;
+          }
           lastProcessedPage = currentPage;
           const remainingToTarget = targetCount - tarjetasAcumuladas.length;
           const currentVirtualPage = wordPages[currentPage - 1];
@@ -3519,21 +3954,31 @@ ${currentPageText}`;
           let pageCandidateCards: GeneratedCard[] = [];
 
           try {
-            const pageResponse = await ai.models.generateContent({
-              model: GEMINI_MODEL,
-              contents: geminiContentParts,
-              config: {
-                systemInstruction: currentPageSystemPrompt,
-                temperature: 0.15,
-                responseMimeType: 'application/json',
-                responseJsonSchema: unifiedExtractionSchema,
-                maxOutputTokens: 8192,
+            const pageCall = await callGeminiJson(
+              ai,
+              {
+                model: GEMINI_MODEL,
+                contents: geminiContentParts,
+                config: {
+                  systemInstruction: currentPageSystemPrompt,
+                  temperature: 0.15,
+                  responseMimeType: 'application/json',
+                  responseJsonSchema: unifiedExtractionSchema,
+                },
               },
-            });
+              {
+                clock,
+                metrics,
+                timeoutMs: PAGE_CALL_TIMEOUT_MS,
+                label: `Word pág. virtual ${currentPage}`,
+              }
+            );
 
-            if (pageResponse.text) {
+            if (!pageCall.ok) {
+              pageFailure = { page: currentPage, kind: pageCall.kind };
+            } else {
               try {
-                const parsed = parseGeminiBatchResponse(pageResponse.text);
+                const parsed = pageCall.parsed;
                 let rawCards = parsed.cards || [];
 
                 // Criba programática instantánea de relleno por autoclasificación C_trivial_filler (omitida en Verso Libre)
@@ -3602,6 +4047,13 @@ ${currentPageText}`;
           }
 
           // Acumulación y Deduplicación rápida (con gatekeeper vectorial habilitado)
+          if (pageFailure) {
+            // La página falló tras el reintento: no se salta. Se entrega lo que hay y se sigue desde aquí.
+            stopReason = 'page_failed';
+            resumeFromPage = currentPage;
+            break;
+          }
+
           if (pageCandidateCards.length > 0) {
             const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
               candidateCards: pageCandidateCards,
@@ -3655,7 +4107,21 @@ ${currentPageText}`;
       }
 
       if (tarjetasAcumuladas.length === 0) {
-        const hasReachedEnd = lastProcessedPage >= finalPage;
+        logGenerationMetrics({
+          source: 'word',
+          docente: isDocenteMode,
+          exhaustive: isExhaustiveMode,
+          format: isDocenteMode ? docenteFormat : cardFormat,
+          requested: targetCount,
+          delivered: 0,
+          startPage,
+          lastProcessedPage,
+          finalPage,
+          elapsedMs: clock.elapsedMs(),
+          stopReason: stopReason || 'no_cards',
+          ...metrics,
+        });
+        const hasReachedEnd = !stopReason && lastProcessedPage >= finalPage;
         if (hasReachedEnd && existingCards.length > 0) {
           return {
             success: true,
@@ -3668,8 +4134,11 @@ ${currentPageText}`;
         }
         return {
           success: false,
-          error: `No se pudieron extraer tarjetas únicas del rango procesado (págs. virtuales ${startPage} a ${lastProcessedPage}). Comprueba que las páginas contengan texto con información relevante y no estén ya en el mazo.`,
-          nextCursorPage: hasReachedEnd ? undefined : lastProcessedPage + 1,
+          error: stopReason
+            ? buildStopErrorMessage(stopReason, resumeFromPage ?? startPage)
+            : `No se pudieron extraer tarjetas únicas del rango procesado (págs. virtuales ${startPage} a ${lastProcessedPage}). Comprueba que las páginas contengan texto con información relevante y no estén ya en el mazo.`,
+          stopReason,
+          nextCursorPage: resumeFromPage ?? (hasReachedEnd ? undefined : lastProcessedPage + 1),
           startCursorPage: startPage,
         };
       }
@@ -3682,16 +4151,56 @@ ${currentPageText}`;
         isDocenteMode
       );
 
+      // Nunca se cobra una generación que no entrega tarjetas
+      if (processedCards.length === 0) {
+        logGenerationMetrics({
+          source: 'word',
+          docente: isDocenteMode,
+          exhaustive: isExhaustiveMode,
+          format: isDocenteMode ? docenteFormat : cardFormat,
+          requested: targetCount,
+          delivered: 0,
+          startPage,
+          lastProcessedPage,
+          elapsedMs: clock.elapsedMs(),
+          stopReason: stopReason || 'no_valid_cards',
+          ...metrics,
+        });
+        return {
+          success: false,
+          error: stopReason
+            ? buildStopErrorMessage(stopReason, resumeFromPage ?? startPage)
+            : 'La IA no devolvió tarjetas válidas para este tramo. No se ha gastado ninguna generación.',
+          stopReason,
+          nextCursorPage: resumeFromPage ?? startPage,
+          startCursorPage: startPage,
+        };
+      }
+
+      // Registrar uso en api_limits (1 crédito gastado por tirada exitosa)
       if (apiCheck) {
         await recordApiUsage(apiCheck.userId, apiCheck.deviceId);
       }
 
-      const hasReachedEnd = lastProcessedPage >= finalPage;
+      logGenerationMetrics({
+        source: 'word',
+        docente: isDocenteMode,
+        exhaustive: isExhaustiveMode,
+        format: isDocenteMode ? docenteFormat : cardFormat,
+        requested: targetCount,
+        delivered: processedCards.length,
+        startPage,
+        lastProcessedPage,
+        finalPage,
+        elapsedMs: clock.elapsedMs(),
+        stopReason: stopReason || (docenteIncomplete ? 'docente_time_budget' : 'completed'),
+        ...metrics,
+      });
+
+      const hasReachedEnd = !stopReason && lastProcessedPage >= finalPage;
       const isExhausted = hasReachedEnd;
 
-      const nextCursor = hasReachedEnd
-        ? undefined
-        : lastProcessedPage + 1;
+      const nextCursor = resumeFromPage ?? (hasReachedEnd ? undefined : lastProcessedPage + 1);
 
       return {
         success: true,
@@ -3699,6 +4208,12 @@ ${currentPageText}`;
         cards: processedCards,
         nextCursorPage: nextCursor,
         startCursorPage: startPage,
+        stopReason,
+        message: stopReason
+          ? buildPartialDeliveryMessage(stopReason, processedCards.length, nextCursor)
+          : docenteIncomplete
+            ? `El examen tiene ${processedCards.length} preguntas de las ${targetCount} pedidas: el documento tardó más de lo normal en procesarse. Puedes generar otro examen para completar.`
+            : undefined,
       };
     }
 
@@ -3813,7 +4328,7 @@ REGLA ESTRICTA: Si el usuario proporciona una instrucción de enfoque (ej. un ca
         );
 
         const [res1, res2] = await Promise.allSettled([
-          ai.models.generateContent({
+          callGeminiRaw(ai, {
             model: GEMINI_MODEL,
             contents: contentsBatch1,
             config: getGeminiConfig(
@@ -3828,8 +4343,8 @@ REGLA ESTRICTA: Si el usuario proporciona una instrucción de enfoque (ej. un ca
               targetAudience,
               isPracticalMode
             ),
-          }),
-          ai.models.generateContent({
+          }, { clock, metrics, timeoutMs: TEXT_CALL_TIMEOUT_MS, label: 'Texto lote 1' }),
+          callGeminiRaw(ai, {
             model: GEMINI_MODEL,
             contents: contentsBatch2,
             config: getGeminiConfig(
@@ -3844,7 +4359,7 @@ REGLA ESTRICTA: Si el usuario proporciona una instrucción de enfoque (ej. un ca
               targetAudience,
               isPracticalMode
             ),
-          }),
+          }, { clock, metrics, timeoutMs: TEXT_CALL_TIMEOUT_MS, label: 'Texto lote 2' }),
         ]);
 
         let b1Exhausted = false;
@@ -3884,7 +4399,10 @@ REGLA ESTRICTA: Si el usuario proporciona una instrucción de enfoque (ej. un ca
           const formatSuffix = cardFormat === 'multiple_choice' ? ' tipo test' : '';
           return {
             success: false,
-            error: `El documento es demasiado denso para ${targetCount} tarjetas${formatSuffix}. Por favor, intenta generar ${suggestedCount}.`,
+            error:
+              res1.status === 'rejected' && res2.status === 'rejected'
+                ? 'La IA está saturada en este momento y no ha respondido. No se ha gastado ninguna generación. Vuelve a intentarlo en unos segundos.'
+                : `El documento es demasiado denso para ${targetCount} tarjetas${formatSuffix}. Por favor, intenta generar ${suggestedCount}.`,
           };
         }
 
@@ -3940,7 +4458,7 @@ ${buildLanguageDirective(language)}`;
           ];
         }
 
-        const response = await ai.models.generateContent({
+        const response = await callGeminiRaw(ai, {
           model: GEMINI_MODEL,
           contents,
           config: getGeminiConfig(
@@ -3955,7 +4473,7 @@ ${buildLanguageDirective(language)}`;
             targetAudience,
             isPracticalMode
           ),
-        });
+        }, { clock, metrics, timeoutMs: TEXT_CALL_TIMEOUT_MS, label: 'Texto' });
 
         try {
           const parsed = parseGeminiBatchResponse(response.text);

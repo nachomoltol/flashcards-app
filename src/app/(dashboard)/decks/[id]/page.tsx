@@ -231,6 +231,11 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
         return;
       }
 
+      // Si todo lo generado ya estaba en el mazo, la siguiente tanda irá a buscar conceptos más finos
+      if (result.core_exhausted) {
+        setIsMeticulousPhase(true);
+        setAiCoreExhausted(true);
+      }
       setIsGenerating(false);
       setAiError(result.error || t('deck_detail.unexpected_error'));
       return;
