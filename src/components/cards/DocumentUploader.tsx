@@ -117,6 +117,51 @@ function getFileTypeInfo(file: File): FileTypeInfo {
   };
 }
 
+function isVideoFile(file: File | null): boolean {
+  if (!file) return false;
+  const name = file.name.toLowerCase();
+  return /\.(mp4|mov|webm)$/.test(name) || file.type.startsWith('video/');
+}
+
+function isMediaFile(file: File | null): boolean {
+  if (!file) return false;
+  const name = file.name.toLowerCase();
+  return isVideoFile(file) || /\.(mp3|wav|m4a|ogg|aac|flac)$/.test(name) || file.type.startsWith('audio/');
+}
+
+/** Lee la duración de un audio o vídeo en el navegador (segundos), o null si no se puede. */
+function readMediaDurationSeconds(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined') return resolve(null);
+    const url = URL.createObjectURL(file);
+    const el = document.createElement(isVideoFile(file) ? 'video' : 'audio');
+    let done = false;
+    const finish = (value: number | null) => {
+      if (done) return;
+      done = true;
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    el.preload = 'metadata';
+    el.onloadedmetadata = () => {
+      const d = el.duration;
+      finish(Number.isFinite(d) && d > 0 ? Math.round(d) : null);
+    };
+    el.onerror = () => finish(null);
+    setTimeout(() => finish(null), 8000);
+    el.src = url;
+  });
+}
+
+function formatMediaClock(totalSeconds: number): string {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = Math.floor(totalSeconds % 60);
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${m}:${String(s).padStart(2, '0')}`;
+}
+
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -349,6 +394,10 @@ export function DocumentUploader({
   // Marcapáginas (Cursor) y Bucle Acumulador Backend
   const [nextCursorPage, setNextCursorPage] = useState<number | null>(null);
   const [lastStartPage, setLastStartPage] = useState<number | null>(null);
+  // Audio/vídeo subido: recorrido por tramos (como las páginas de un PDF)
+  const [mediaDuration, setMediaDuration] = useState<number | null>(null);
+  const [mediaProgress, setMediaProgress] = useState<{ next: number | null; duration: number } | null>(null);
+  const [lastMediaStart, setLastMediaStart] = useState<number | null>(null);
   const [uploadedStorage, setUploadedStorage] = useState<{
     storagePath: string;
     signedUrl?: string;
@@ -403,6 +452,9 @@ export function DocumentUploader({
     setDocxTotalPages(null);
     setNextCursorPage(null);
     setLastStartPage(null);
+    setMediaDuration(null);
+    setMediaProgress(null);
+    setLastMediaStart(null);
     if (uploadedStorage?.storagePath) {
       cleanupUploadedDocument(uploadedStorage.storagePath);
     }
@@ -461,6 +513,12 @@ export function DocumentUploader({
       } catch (docxErr) {
         console.warn('No se pudo determinar el número total de páginas virtuales del DOCX:', docxErr);
       }
+    }
+
+    // Audio/vídeo: el navegador lee la duración para poder recorrerlo por tramos
+    if (isAudio || isVideo) {
+      const durationSeconds = await readMediaDurationSeconds(file);
+      if (durationSeconds) setMediaDuration(durationSeconds);
     }
 
     setSelectedFile(file);
@@ -539,6 +597,13 @@ export function DocumentUploader({
 
     let startPageForRun: number | undefined = undefined;
     let endPageForRun: number | undefined = undefined;
+
+    // Audio/vídeo subido: segundo desde el que sigue este lote
+    const isMediaRun = isMediaFile(selectedFile);
+    const mediaStartForRun = isMediaRun
+      ? (typeof overrideCursor === 'number' ? overrideCursor : (mediaProgress?.next ?? 0))
+      : undefined;
+    if (isMediaRun) setLastMediaStart(mediaStartForRun ?? 0);
 
     // FASE 2: Validación y cálculo del Marcapáginas (Cursor) para PDFs y páginas virtuales de Word (.docx)
     if (isPageable) {
@@ -756,6 +821,8 @@ export function DocumentUploader({
           cursorPage: startPageForRun,
           pageStart: startPageForRun,
           pageEnd: endPageForRun,
+          mediaStartSeconds: mediaStartForRun,
+          mediaDurationSeconds: isMediaRun ? (mediaDuration ?? undefined) : undefined,
           language,
           coreExhaustedPrevious: coreExhausted || isMeticulousPhase,
           isExhaustiveMode: Boolean(isExhaustiveMode),
@@ -799,7 +866,7 @@ export function DocumentUploader({
           result.error === 'DEVICE_LIMIT_REACHED'
         ) {
           setStatus('idle');
-          openProModal(true, null, () => handleProcessDocument(startPageForRun));
+          openProModal(true, null, () => handleProcessDocument(isMediaRun ? mediaStartForRun : startPageForRun));
           return;
         }
 
@@ -807,6 +874,10 @@ export function DocumentUploader({
         // Parada por tiempo o página ilegible sin tarjetas: el reintento empieza en esa página (no se salta nada)
         if (result.stopReason && typeof result.nextCursorPage === 'number') {
           setNextCursorPage(result.nextCursorPage);
+        }
+        // Audio/vídeo: el siguiente intento sigue en el tramo que indique el servidor
+        if (typeof result.videoDurationSeconds === 'number') {
+          setMediaProgress({ next: result.nextVideoStartSeconds ?? null, duration: result.videoDurationSeconds });
         }
         const errorDetail =
           result.error ||
@@ -865,13 +936,22 @@ export function DocumentUploader({
         const hasNextBlock =
           typeof result.nextCursorPage === 'number' &&
           !(activeLimitEnd && result.nextCursorPage > activeLimitEnd);
-        const documentFinished = isPageable && !hasNextBlock;
+        // Audio/vídeo por tramos: ¿se ha llegado al final?
+        const mediaSegmented = typeof result.videoDurationSeconds === 'number';
+        const mediaFinished = mediaSegmented && result.nextVideoStartSeconds == null;
+        const documentFinished = (isPageable && !hasNextBlock) || mediaFinished;
+        if (mediaSegmented) {
+          setMediaProgress({
+            next: result.nextVideoStartSeconds ?? null,
+            duration: result.videoDurationSeconds as number,
+          });
+        }
 
         // Notificación si el texto se agotó antes de alcanzar el tope solicitado
         // (no aplica si simplemente se terminó el documento)
         setDeliveryNotice(result.message || null);
 
-        if (generatedCards.length < cardCount && !documentFinished && !result.stopReason) {
+        if (generatedCards.length < cardCount && !documentFinished && !result.stopReason && !mediaSegmented) {
           setMaterialExhaustedNotice({
             generated: generatedCards.length,
             requested: cardCount,
@@ -884,6 +964,7 @@ export function DocumentUploader({
         // no se activa el modo minucioso.
         const isExhausted =
           !documentFinished &&
+          !mediaSegmented &&
           !result.stopReason &&
           (Boolean(result.core_exhausted) ||
             (generatedCards.length < cardCount && generatedCards.length > 0));
@@ -951,6 +1032,9 @@ export function DocumentUploader({
     setErrorMessage(null);
     setGeneratedCardsPreview([]);
     setNextCursorPage(null);
+    setMediaDuration(null);
+    setMediaProgress(null);
+    setLastMediaStart(null);
     setDeliveryNotice(null);
     pendingSaveRef.current = null;
     setPendingSaveCount(null);
@@ -983,6 +1067,12 @@ export function DocumentUploader({
       selectedFile.type === 'application/msword'
     : false;
   const isPageableDoc = isPdf || isDocx;
+  const isMediaDoc = isMediaFile(selectedFile);
+  const mediaKindLabel = selectedFile && isVideoFile(selectedFile)
+    ? (isEn ? 'video' : 'vídeo')
+    : 'audio';
+  const mediaHasNext = Boolean(isMediaDoc && mediaProgress && typeof mediaProgress.next === 'number');
+  const mediaFinishedRun = Boolean(isMediaDoc && mediaProgress && mediaProgress.next === null);
   const effectiveTotalPages = isPdf ? pdfTotalPages : docxTotalPages;
   const parsedPageEnd = pageEnd.trim() ? parseInt(pageEnd.trim(), 10) : undefined;
   const activeRunEndPage = parsedPageEnd && !isNaN(parsedPageEnd) ? parsedPageEnd : effectiveTotalPages;
@@ -1318,8 +1408,39 @@ export function DocumentUploader({
             </div>
           )}
 
-          {/* Si es documento por páginas / tramos y restan páginas, mostramos la caja de progreso y marcapáginas */}
-          {isPageableDoc && typeof nextCursorPage === 'number' && (!activeRunEndPage || nextCursorPage <= activeRunEndPage) ? (
+          {/* Audio/vídeo por tramos: minutos analizados y lo que queda */}
+          {isMediaDoc && mediaProgress ? (
+            mediaHasNext ? (
+              <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-950 dark:text-blue-200 text-xs text-center max-w-md mx-auto shadow-xs">
+                <span className="text-xs">🎧</span>{' '}
+                <span className="font-medium">
+                  {isEn ? 'Analyzed: ' : 'Analizado: '}
+                  <strong className="font-semibold text-blue-950 dark:text-white">
+                    {isEn
+                      ? `from ${formatMediaClock(lastMediaStart ?? 0)} to ${formatMediaClock(mediaProgress.next as number)}`
+                      : `del minuto ${formatMediaClock(lastMediaStart ?? 0)} al ${formatMediaClock(mediaProgress.next as number)}`}
+                  </strong>
+                  <span className="text-blue-900/80 dark:text-blue-300">
+                    {isEn
+                      ? ` (the ${mediaKindLabel} lasts ${formatMediaClock(mediaProgress.duration)})`
+                      : ` (el ${mediaKindLabel} dura ${formatMediaClock(mediaProgress.duration)})`}
+                  </span>
+                </span>
+              </div>
+            ) : (
+              <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-200 text-xs text-center max-w-md mx-auto shadow-xs">
+                <p className="font-medium">
+                  🎉{' '}
+                  <strong className="font-semibold text-emerald-950 dark:text-emerald-300">
+                    {isEn
+                      ? `You have reached the end of the ${mediaKindLabel}.`
+                      : `Has llegado al final del ${mediaKindLabel}.`}
+                  </strong>
+                </p>
+              </div>
+            )
+          ) : /* Si es documento por páginas / tramos y restan páginas, mostramos la caja de progreso y marcapáginas */
+          isPageableDoc && typeof nextCursorPage === 'number' && (!activeRunEndPage || nextCursorPage <= activeRunEndPage) ? (
             <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-950 dark:text-blue-200 text-xs text-center max-w-md mx-auto shadow-xs">
               <div className="flex items-center justify-center gap-1.5 flex-wrap">
                 <span className="text-xs">📖</span>
@@ -1359,7 +1480,44 @@ export function DocumentUploader({
 
           {/* Actions-First Header Buttons (Always immediately visible without scrolling) */}
           <div className="bg-slate-900/95 backdrop-blur-sm border border-slate-800 p-2.5 rounded-xl flex flex-wrap items-center justify-center gap-2 shadow-md print:hidden">
-            {isPageableDoc && typeof nextCursorPage === 'number' && (!activeRunEndPage || nextCursorPage <= activeRunEndPage) ? (
+            {isMediaDoc && mediaHasNext ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatus('idle');
+                  handleProcessDocument(mediaProgress?.next as number);
+                }}
+                className="w-full sm:w-auto px-5 py-3 text-sm rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-500 hover:to-indigo-500 text-white font-bold shadow-md shadow-indigo-600/30 transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+                </svg>
+                <span>
+                  {isEn
+                    ? `Continue the ${mediaKindLabel} from ${formatMediaClock(mediaProgress?.next as number)} (lasts ${formatMediaClock(mediaProgress?.duration ?? 0)})`
+                    : `Seguir con el ${mediaKindLabel} desde el minuto ${formatMediaClock(mediaProgress?.next as number)} (dura ${formatMediaClock(mediaProgress?.duration ?? 0)})`}
+                </span>
+              </button>
+            ) : isMediaDoc && mediaFinishedRun ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onCancel) {
+                    handleSafeCancel();
+                  } else {
+                    handleReset();
+                  }
+                }}
+                className="w-full sm:w-auto px-5 py-3 text-sm rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold shadow-md shadow-emerald-600/30 transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+              >
+                <span>✔</span>
+                <span>
+                  {isEn
+                    ? `End of the ${mediaKindLabel} · Finish`
+                    : `Has llegado al final del ${mediaKindLabel} · Finalizar`}
+                </span>
+              </button>
+            ) : isPageableDoc && typeof nextCursorPage === 'number' && (!activeRunEndPage || nextCursorPage <= activeRunEndPage) ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1520,7 +1678,7 @@ export function DocumentUploader({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4a,text/plain"
+            accept=".pdf,.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4a,.mp3,.wav,.txt,text/plain"
             className="hidden"
             onChange={(e) => {
               if (e.target.files && e.target.files.length > 0) {
@@ -1688,7 +1846,7 @@ export function DocumentUploader({
 
                     <div>
                       <h4 className="text-sm font-semibold text-neutral-900 dark:text-white tracking-tight">
-                        {t('ai_uploader.drag_drop_title', 'Arrastra y suelta tu archivo aquí')}
+                        {t('ai_uploader.drag_drop_title', 'Arrastra aquí tu documento, audio o vídeo')}
                       </h4>
                       <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
                         {t('ai_uploader.drag_drop_subtitle', 'o haz clic para explorar en tu dispositivo')}
@@ -3031,7 +3189,11 @@ export function DocumentUploader({
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
                         </svg>
                         <span>
-                          {isPageableDoc
+                          {isMediaDoc && mediaHasNext
+                            ? (isEn
+                                ? `Continue the ${mediaKindLabel} from ${formatMediaClock(mediaProgress?.next as number)}`
+                                : `Seguir con el ${mediaKindLabel} desde el minuto ${formatMediaClock(mediaProgress?.next as number)}`)
+                            : isPageableDoc
                             ? (typeof nextCursorPage === 'number' && (!activeRunEndPage || nextCursorPage <= activeRunEndPage)
                                 ? t('ai_uploader.continue_extract_btn', { page: nextCursorPage }, isEn ? `Continue extracting (Resume p. ${nextCursorPage})` : `Continuar extrayendo (Retomar pág. ${nextCursorPage})`)
                                 : t('ai_uploader.extract_action_btn', { count: cardCount }, isEn ? `Extract ${cardCount} cards` : `Extraer ${cardCount} tarjetas`))
