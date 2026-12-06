@@ -4894,7 +4894,7 @@ ${baseRules}`);
       wave.map((clip) =>
         callNotes(
           `Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
-Estás viendo SOLO el tramo ${formatClock(clip.start)}–${formatClock(clip.end)} del vídeo. Escribe apuntes EXHAUSTIVOS de este tramo, en orden, con marcas de tiempo.
+Estás viendo SOLO el tramo ${formatClock(clip.start)}–${formatClock(clip.end)} del vídeo. Escribe apuntes EXHAUSTIVOS de este tramo, en orden, con marcas de tiempo. Si este tramo no existe en el vídeo o no tiene contenido educativo, responde exactamente SIN_CONTENIDO y nada más.
 ${baseRules}`,
           { startOffset: `${clip.start}s`, endOffset: `${clip.end}s` }
         )
@@ -4902,7 +4902,7 @@ ${baseRules}`,
     );
     settled.forEach((r, j) => {
       const clip = wave[j];
-      if (r.status === 'fulfilled' && r.value) {
+      if (r.status === 'fulfilled' && r.value && !r.value.startsWith('SIN_CONTENIDO')) {
         results[i + j] = `### Tramo ${formatClock(clip.start)}–${formatClock(clip.end)}\n${r.value}`;
       } else if (r.status === 'rejected') {
         console.warn(`[URL/YouTube] Falló el tramo ${formatClock(clip.start)}:`, r.reason);
@@ -5086,30 +5086,82 @@ ${buildLanguageDirective(language)}`;
         console.warn('Advertencia: no se pudieron generar los apuntes del vídeo, se usa una sola pasada:', notesErr);
       }
 
-      // PASO 2: tarjetas a partir de los apuntes.
+      // PASO 2: tarjetas a partir de los apuntes, por bloques de tramos.
+      // Con todos los apuntes en una sola llamada el modelo devuelve muy pocas tarjetas,
+      // así que se reparte el objetivo entre bloques consecutivos (como las páginas de un PDF).
       if (videoNotes.length >= 500) {
         try {
-          const notesCardsResponse = await ai.models.generateContent({
-            model: GEMINI_MODEL,
-            contents: [
-              {
-                text: `${promptText}\n\nAPUNTES DETALLADOS DEL VÍDEO DE YOUTUBE (tu única fuente; cubre todos los tramos de principio a fin):\n=========================================\n${videoNotes}\n=========================================`,
-              },
-            ],
-            config: getGeminiConfig(
-              cardFormat,
-              requestCount,
-              existingCards.length,
-              coreExhaustedPrevious,
-              existingTopicsList,
-              false,
-              pedagogicalMode,
-              docenteFormat,
-              targetAudience,
-              isPracticalMode
-            ),
+          const sections = videoNotes.split(/\n\n(?=### Tramo )/).filter((x) => x.trim());
+          const groupCount = Math.max(1, Math.min(sections.length, Math.ceil(requestCount / 7)));
+          const perGroup = Math.ceil(sections.length / groupCount);
+          const groups: string[] = [];
+          for (let g = 0; g < sections.length; g += perGroup) {
+            groups.push(sections.slice(g, g + perGroup).join('\n\n'));
+          }
+          const cardsPerGroup = Math.max(3, Math.ceil(requestCount / groups.length) + 2);
+
+          const groupResults = await Promise.allSettled(
+            groups.map((groupNotes, gi) =>
+              ai.models.generateContent({
+                model: GEMINI_MODEL,
+                contents: [
+                  {
+                    text: `${promptText}
+
+BLOQUE ${gi + 1} DE ${groups.length} DEL VÍDEO: genera entre ${Math.max(2, cardsPerGroup - 3)} y ${cardsPerGroup} tarjetas SOLO con los apuntes de este bloque, repartidas por todos sus tramos (este objetivo por bloque sustituye al objetivo total indicado arriba). No hagas preguntas de otros bloques.
+
+APUNTES DETALLADOS DE ESTE BLOQUE DEL VÍDEO DE YOUTUBE (tu única fuente):
+=========================================
+${groupNotes}
+=========================================`,
+                  },
+                ],
+                config: getGeminiConfig(
+                  cardFormat,
+                  cardsPerGroup,
+                  existingCards.length,
+                  coreExhaustedPrevious,
+                  existingTopicsList,
+                  false,
+                  pedagogicalMode,
+                  docenteFormat,
+                  targetAudience,
+                  isPracticalMode
+                ),
+              })
+            )
+          );
+
+          const mergedCards: GeneratedCard[] = [];
+          const mergedConcepts: string[] = [];
+          let allExhausted = true;
+          groupResults.forEach((r, gi) => {
+            if (r.status !== 'fulfilled') {
+              console.warn(`[URL/YouTube] Falló el bloque ${gi + 1} de tarjetas:`, r.reason);
+              allExhausted = false;
+              return;
+            }
+            try {
+              const parsedGroup = parseGeminiBatchResponse(r.value.text, true);
+              mergedCards.push(...parsedGroup.cards);
+              if (parsedGroup.conceptosIdentificados) mergedConcepts.push(...parsedGroup.conceptosIdentificados);
+              if (!parsedGroup.coreExhausted) allExhausted = false;
+            } catch (groupParseErr) {
+              console.warn(`[URL/YouTube] Bloque ${gi + 1} con respuesta no válida:`, groupParseErr);
+              allExhausted = false;
+            }
           });
-          responseText = notesCardsResponse.text;
+          console.log(
+            `[URL/YouTube] Tarjetas desde apuntes: ${mergedCards.length} en ${groups.length} bloques (${cardsPerGroup} pedidas por bloque)`
+          );
+
+          if (mergedCards.length > 0) {
+            responseText = JSON.stringify({
+              conceptos_identificados: mergedConcepts,
+              core_exhausted: allExhausted,
+              cards: mergedCards.map((card, idx) => ({ ...card, generation_index: idx + 1 })),
+            });
+          }
         } catch (notesCardsErr: unknown) {
           console.warn('Advertencia al generar tarjetas desde los apuntes del vídeo, se usa una sola pasada:', notesCardsErr);
         }
