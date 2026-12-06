@@ -327,7 +327,7 @@ export function buildDidacticModeDirective(
 PRINCIPIO UNIVERSAL DE FIDELIDAD FACTUAL Y TRADUCCIÓN DIDÁCTICA:
 - FIDELIDAD AL CONTENIDO: Todos los hechos, reglas, conceptos, relaciones y respuestas deben derivarse estrictamente del texto fuente aportado. Queda terminantemente prohibido inventar información, alterar reglas o introducir hechos ausentes en el documento.
 - DESCOMPRESIÓN LÉXICA Y ANALOGÍAS: Cuando el texto original presente una densidad conceptual superior al nivel cognitivo de la audiencia, tu labor pedagógica permite usar ejemplos cotidianos accesibles para clarificar el concepto en la justificación o en un caso práctico aplicado. Sin embargo, queda TERMINANTEMENTE PROHIBIDO preguntar como materia de examen una metáfora del autor o evaluar equivalencias domésticas de objetos (pelotas, barajas, etc.); la pregunta debe versar siempre sobre el concepto, mecanismo o magnitud real sin desvirtuar el rigor factual.
-- TÉRMINOS CLAVE: Si un término técnico o formal es indispensable para la disciplina evaluada, introdúcelo con precisión y añade en el reverso su puente explicativo o significado funcional para afianzar su asimilación real.`;
+- TÉRMINOS CLAVE: Si un término técnico o formal es indispensable para la disciplina evaluada, introdúcelo con precisión y añade en el reverso su puente explicativo o significado funcional para afianzar su asimilación real. EXCEPCIÓN PARA 9 A 14 AÑOS: para esas edades manda la regla de lenguaje de la edad; un tecnicismo del libro no es indispensable y se sustituye por palabras sencillas.`;
 
   let audienceInstruction = '';
   switch (targetAudience) {

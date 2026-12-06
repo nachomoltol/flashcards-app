@@ -142,6 +142,42 @@ function renderClozeStudentContent(text: string): React.ReactNode {
 /**
  * Extrae las palabras ocultas y reconstruye el texto resaltando la solución para el docente.
  */
+/**
+ * Cuando la IA escribe en el reverso la frase completa ("... hidrógeno y oxígeno. Explicación"),
+ * saca solo la palabra del hueco comparando con el anverso, y deja aparte la explicación extra.
+ * Así el solucionario no repite la frase dos veces.
+ */
+function extractClozeAnswerFromBack(
+  frontWithGap: string,
+  back: string
+): { answer: string; extra: string } | null {
+  if (!frontWithGap || !back) return null;
+  const gapIndex = frontWithGap.indexOf('[...]');
+  if (gapIndex < 0 || frontWithGap.indexOf('[...]', gapIndex + 5) >= 0) return null;
+  const norm = (x: string) => x.replace(/\s+/g, ' ').trim();
+  const pre = norm(frontWithGap.slice(0, gapIndex));
+  const post = norm(frontWithGap.slice(gapIndex + 5)).replace(/^[.,;:]+/, '').replace(/[.,;:]+$/, '').trim();
+  const b = norm(back);
+  if (!b.toLowerCase().startsWith(pre.toLowerCase())) return null;
+  const rest = b.slice(pre.length).trim();
+  let answer = '';
+  let after = '';
+  if (post) {
+    const idx = rest.toLowerCase().indexOf(post.toLowerCase());
+    if (idx <= 0) return null;
+    answer = rest.slice(0, idx).trim();
+    after = rest.slice(idx + post.length);
+  } else {
+    const m = rest.match(/^(.+?)[.!?](\s|$)/);
+    answer = (m ? m[1] : rest).trim();
+    after = m ? rest.slice(m[0].length) : '';
+  }
+  answer = answer.replace(/[.,;:]+$/, '').trim();
+  if (!answer || answer.split(' ').length > 8) return null;
+  const extra = after.replace(/^[\s.,;:]+/, '').trim();
+  return { answer, extra };
+}
+
 function formatClozeForTeacher(text: string): { highlighted: string; hiddenWords: string[] } {
   if (!text) return { highlighted: '', hiddenWords: [] };
   const hiddenWords: string[] = [];
@@ -625,6 +661,10 @@ export function PrintExamSheet({
 
             const parsedBack = parseBackContent(card.back, fmt);
             const clozeTeacher = fmt === 'cloze' ? formatClozeForTeacher(card.front) : null;
+            const clozeFromBack =
+              clozeTeacher && clozeTeacher.hiddenWords.length === 0
+                ? extractClozeAnswerFromBack(clozeTeacher.highlighted, String(card.back || ''))
+                : null;
             const mcResolution =
               fmt === 'multiple_choice' ? resolveMultipleChoiceSolution(card.front, card.back) : null;
 
@@ -657,12 +697,19 @@ export function PrintExamSheet({
                           {sanitizeSolutionText(
                             clozeTeacher?.hiddenWords.length
                               ? clozeTeacher.hiddenWords.join(', ')
+                              : clozeFromBack
+                              ? clozeFromBack.answer
                               : parsedBack.verdict || card.back
                           )}
                         </span>
                         {clozeTeacher?.highlighted && (
                           <p className="text-[8.5pt] text-neutral-600 mt-1 italic leading-snug">
-                            &ldquo;{clozeTeacher.highlighted}&rdquo;
+                            &ldquo;
+                            {clozeFromBack
+                              ? clozeTeacher.highlighted.replace('[...]', `[${clozeFromBack.answer}]`)
+                              : clozeTeacher.highlighted}
+                            &rdquo;
+                            {clozeFromBack?.extra ? ` ${clozeFromBack.extra}` : ''}
                           </p>
                         )}
                       </div>
