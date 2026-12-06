@@ -4546,7 +4546,32 @@ ${buildLanguageDirective(language)}`;
       coreExhausted = true;
     }
 
-    // Registrar uso en api_limits tras generación exitosa (siempre se cobra cuota, protegiendo la rentabilidad del SaaS)
+    const otherDocMetrics = {
+      source: 'documento_otro',
+      docente: isDocenteModeFallback,
+      format: cardFormat,
+      requested: targetCount,
+      candidates: candidateCards.length,
+      duplicatesRemoved: duplicateCount,
+      existingInDeck: existingCards.length,
+      elapsedMs: clock.elapsedMs(),
+      ...metrics,
+    };
+
+    // Nunca se cobra una generación que no entrega tarjetas
+    if (processedCards.length === 0) {
+      logGenerationMetrics({ ...otherDocMetrics, delivered: 0, stopReason: 'no_cards' });
+      return {
+        success: false,
+        core_exhausted: true,
+        error:
+          'No han salido tarjetas nuevas: todo lo que hay en este archivo ya estaba en el mazo o no se pudo leer. No se ha gastado ninguna generación.',
+      };
+    }
+
+    logGenerationMetrics({ ...otherDocMetrics, delivered: processedCards.length, stopReason: 'completed' });
+
+    // Registrar uso en api_limits tras generación exitosa (solo si se entregan tarjetas)
     if (apiCheck) {
       await recordApiUsage(apiCheck.userId, apiCheck.deviceId);
     }
@@ -4633,6 +4658,7 @@ export async function generateCardsFromUrlAction(
     docenteFormat = 'mixed_test',
     targetAudience = 'auto',
   } = input;
+  const urlStartedAt = Date.now();
 
   const cleanUrl = (url || '').trim();
   if (!cleanUrl) {
@@ -4991,7 +5017,33 @@ ${buildLanguageDirective(language)}`;
       isDocenteModeUrl
     );
 
-    // Registrar uso en api_limits tras generación exitosa (siempre se cobra cuota, protegiendo la rentabilidad del SaaS)
+    const urlMetrics = {
+      source: 'url',
+      docente: isDocenteModeUrl,
+      format: cardFormat,
+      requested: targetCount,
+      candidates: parsedCards.length,
+      duplicatesRemoved: duplicateCount,
+      existingInDeck: existingCards.length,
+      elapsedMs: Date.now() - urlStartedAt,
+    };
+
+    // Nunca se cobra una generación que no entrega tarjetas
+    if (processedCards.length === 0) {
+      logGenerationMetrics({ ...urlMetrics, delivered: 0, stopReason: 'no_cards' });
+      return {
+        success: false,
+        core_exhausted: true,
+        error:
+          language === 'en'
+            ? 'No new cards: everything in this link was already in the deck or could not be read. No generation has been used.'
+            : 'No han salido tarjetas nuevas: todo lo de este enlace ya estaba en el mazo o no se pudo leer. No se ha gastado ninguna generación.',
+      };
+    }
+
+    logGenerationMetrics({ ...urlMetrics, delivered: processedCards.length, stopReason: 'completed' });
+
+    // Registrar uso en api_limits tras generación exitosa (solo si se entregan tarjetas)
     if (apiCheck) {
       await recordApiUsage(apiCheck.userId, apiCheck.deviceId);
     }

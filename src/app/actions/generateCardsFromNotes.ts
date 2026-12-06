@@ -559,7 +559,7 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
     }
 
     // 6. Deduplicación con tarjetas existentes en el mazo
-    const { uniqueCards } = await deduplicateCandidateCards({
+    const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
       candidateCards,
       existingCards,
       apiKey,
@@ -568,6 +568,30 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
     });
 
     const processedCards = processGeneratedCards(uniqueCards, cardCount, cardFormat);
+
+    const notesMetrics = {
+      source: 'fotos',
+      format: cardFormat,
+      requested: cardCount,
+      photos: images.length,
+      candidates: candidateCards.length,
+      duplicatesRemoved: duplicateCount,
+      existingInDeck: existingCards.length,
+    };
+
+    // Nunca se cobra una generación que no entrega tarjetas
+    if (processedCards.length === 0) {
+      console.log(`[GEN_METRICS] ${JSON.stringify({ ...notesMetrics, delivered: 0, stopReason: 'no_cards' })}`);
+      return {
+        success: false,
+        core_exhausted: true,
+        error:
+          'No han salido tarjetas nuevas: lo que hay en estas fotos ya estaba en el mazo. No se ha gastado ninguna generación.',
+        cards: [],
+      };
+    }
+
+    console.log(`[GEN_METRICS] ${JSON.stringify({ ...notesMetrics, delivered: processedCards.length, stopReason: 'completed' })}`);
 
     // 6. Inserción directa en la base de datos Supabase (cards table)
     const initialFSRS = createInitialCardValues();
