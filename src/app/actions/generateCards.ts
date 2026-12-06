@@ -1,6 +1,6 @@
 'use server';
 
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, MediaResolution, Type } from '@google/genai';
 import {
   parseDocxIntoVirtualPages,
   type VirtualDocxPage,
@@ -4817,6 +4817,8 @@ async function fetchYouTubeDurationSeconds(videoId: string): Promise<number | nu
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+        // Evita la página de consentimiento de cookies que YouTube muestra a servidores en Europa
+        Cookie: 'SOCS=CAI; CONSENT=YES+cb',
       },
       signal: AbortSignal.timeout(8000),
     });
@@ -4827,6 +4829,39 @@ async function fetchYouTubeDurationSeconds(videoId: string): Promise<number | nu
     if (!match) return null;
     const seconds = match.length === 3 ? Number(match[1]) * 60 + Number(match[2]) : Number(match[1]);
     return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Respaldo: pregunta la duración a la IA viendo el vídeo a muy baja frecuencia de fotogramas (barato).
+ */
+async function askGeminiYouTubeDurationSeconds(ai: GoogleGenAI, videoUrl: string): Promise<number | null> {
+  try {
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: [
+            { fileData: { fileUri: videoUrl }, videoMetadata: { fps: 0.05 } },
+            { text: '¿Cuánto dura este vídeo en total? Responde SOLO con la duración en formato HH:MM:SS, sin más texto.' },
+          ],
+          config: {
+            maxOutputTokens: 20,
+            temperature: 0,
+            mediaResolution: MediaResolution.MEDIA_RESOLUTION_LOW,
+            abortSignal: signal,
+          },
+        }),
+      30_000
+    );
+    const match = (response.text || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (!match) return null;
+    const seconds = match[3]
+      ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
+      : Number(match[1]) * 60 + Number(match[2]);
+    return seconds > 0 && seconds < 4 * 3600 ? seconds : null;
   } catch {
     return null;
   }
@@ -5077,7 +5112,9 @@ ${buildLanguageDirective(language)}`;
       let videoNotes = '';
       try {
         const notesStartedAt = Date.now();
-        const durationSeconds = youtubeVideoId ? await fetchYouTubeDurationSeconds(youtubeVideoId) : null;
+        const durationSeconds =
+          (youtubeVideoId ? await fetchYouTubeDurationSeconds(youtubeVideoId) : null) ??
+          (await askGeminiYouTubeDurationSeconds(ai, canonicalYouTubeUrl));
         videoNotes = await buildYouTubeVideoNotes(ai, canonicalYouTubeUrl, durationSeconds, focusInstruction, language);
         console.log(
           `[URL/YouTube] Apuntes del vídeo: ${videoNotes.length} caracteres en ${Date.now() - notesStartedAt} ms (duración leída: ${durationSeconds ?? 'desconocida'} s)`
