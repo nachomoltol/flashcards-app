@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   Camera as CameraIcon,
   Image as ImageIcon,
@@ -136,6 +136,14 @@ export function HandwrittenNotesUploader({
   const [compressionProgress, setCompressionProgress] = useState<{ current: number; total: number } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [generatedCount, setGeneratedCount] = useState<number | null>(null);
+  // Recorrido foto a foto (como las páginas de un PDF): dónde sigue el siguiente lote
+  const [photoProgress, setPhotoProgress] = useState<{ next: number | null; total: number } | null>(null);
+  const [lastPhotoStart, setLastPhotoStart] = useState<number>(0);
+
+  // Si cambian las fotos (añadir, quitar o reordenar), el recorrido empieza de nuevo
+  useEffect(() => {
+    setPhotoProgress(null);
+  }, [pages]);
 
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -327,7 +335,7 @@ export function HandwrittenNotesUploader({
   };
 
   // Procesar y enviar apuntes a la IA
-  const handleProcessNotes = async () => {
+  const handleProcessNotes = async (startIndex?: number) => {
     if (pages.length === 0) {
       setErrorMessage('Selecciona al menos una foto de tus apuntes.');
       return;
@@ -337,11 +345,13 @@ export function HandwrittenNotesUploader({
     const quota = await checkUserGenerationQuota(user?.id);
     if (!quota.canGenerate) {
       openProModal(true, null, () => {
-        handleProcessNotes();
+        handleProcessNotes(startIndex);
       });
       return;
     }
 
+    const photoStart = typeof startIndex === 'number' ? startIndex : (photoProgress?.next ?? 0);
+    setLastPhotoStart(photoStart);
     setErrorMessage(null);
     setStatus('compressing');
     setCompressionProgress({ current: 0, total: pages.length });
@@ -384,7 +394,12 @@ export function HandwrittenNotesUploader({
         customPrompt: customPrompt.trim() || undefined,
         language,
         isPracticalMode: Boolean(isPracticalMode),
+        photoStartIndex: photoStart,
       });
+
+      if (typeof result.totalPhotos === 'number') {
+        setPhotoProgress({ next: result.nextPhotoIndex ?? null, total: result.totalPhotos });
+      }
 
       if (!result.success || !result.cards || result.cards.length === 0) {
         if (
@@ -393,7 +408,7 @@ export function HandwrittenNotesUploader({
           result.error === 'DEVICE_LIMIT_REACHED'
         ) {
           setStatus('idle');
-          openProModal(true, null, () => handleProcessNotes());
+          openProModal(true, null, () => handleProcessNotes(photoStart));
           return;
         }
 
@@ -469,6 +484,53 @@ export function HandwrittenNotesUploader({
             {t('notes_ocr.success_desc', 'Se han extraído e insertado {count} tarjetas de tus notas manuscritas.')
               .replace('{count}', String(generatedCount || pages.length))}
           </p>
+          {photoProgress && photoProgress.total > 1 && (
+            <p className="font-medium">
+              {typeof photoProgress.next === 'number'
+                ? isEn
+                  ? `📖 Photos analyzed: ${lastPhotoStart + 1} to ${photoProgress.next} of ${photoProgress.total}`
+                  : `📖 Fotos analizadas: de la ${lastPhotoStart + 1} a la ${photoProgress.next} (de ${photoProgress.total})`
+                : isEn
+                  ? `🎉 All ${photoProgress.total} photos have been analyzed.`
+                  : `🎉 Se han analizado las ${photoProgress.total} fotos.`}
+            </p>
+          )}
+          {photoProgress && typeof photoProgress.next === 'number' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setStatus('idle');
+                handleProcessNotes(photoProgress.next as number);
+              }}
+              className="w-full mt-2 px-5 py-3 text-sm rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-500 hover:to-indigo-500 text-white font-bold shadow-md shadow-indigo-600/30 transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>
+                {isEn
+                  ? `Continue from photo ${photoProgress.next + 1} of ${photoProgress.total}`
+                  : `Seguir desde la foto ${photoProgress.next + 1} de ${photoProgress.total}`}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (onCancel) {
+                  onCancel();
+                } else {
+                  setPhotoProgress(null);
+                  setGeneratedCount(null);
+                  setStatus('idle');
+                }
+              }}
+              className="w-full mt-2 px-5 py-3 text-sm rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold shadow-md shadow-emerald-600/30 transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+            >
+              <span>✔</span>
+              <span>
+                {isEn ? 'Last photo reached · Finish' : 'Has llegado a la última foto · Finalizar'}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -756,7 +818,7 @@ export function HandwrittenNotesUploader({
             <button
               type="button"
               disabled={status !== 'idle' || isOptimizing || pages.length === 0}
-              onClick={handleProcessNotes}
+              onClick={() => handleProcessNotes()}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-indigo-700 hover:from-violet-500 hover:to-indigo-500 text-white font-medium text-xs sm:text-sm transition-all duration-150 shadow-lg shadow-violet-600/25 active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               {status === 'compressing' ? (

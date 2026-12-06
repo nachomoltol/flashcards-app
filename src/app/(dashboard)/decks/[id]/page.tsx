@@ -901,7 +901,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
                   <svg className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
                   </svg>
-                  <span className="truncate">{t('deck_detail.tab_upload', 'Archivos')}</span>
+                  <span className="text-center leading-tight">{t('deck_detail.tab_upload', 'Archivos')}</span>
                 </button>
                 <button
                   type="button"
@@ -918,7 +918,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
                   }`}
                 >
                   <Camera className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
-                  <span className="truncate">{t('deck_detail.tab_notes', 'Fotos Apuntes')}</span>
+                  <span className="text-center leading-tight">{t('deck_detail.tab_notes', 'Fotos Apuntes')}</span>
                 </button>
                 <button
                   type="button"
@@ -937,7 +937,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
                   <svg className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                   </svg>
-                  <span className="truncate">{t('deck_detail.tab_url', 'Enlace')}</span>
+                  <span className="text-center leading-tight">{t('deck_detail.tab_url', 'Enlace')}</span>
                 </button>
                 <button
                   type="button"
@@ -956,7 +956,7 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
                   <svg className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
-                  <span className="truncate">{t('deck_detail.tab_topic', 'Por Tema')}</span>
+                  <span className="text-center leading-tight">{t('deck_detail.tab_topic', 'Por Tema')}</span>
                 </button>
               </div>
             )}
@@ -984,8 +984,8 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
               <HandwrittenNotesUploader
                 deckId={id}
                 onSuccess={() => {
-                  // HandwrittenNotesUploader ya refrescó las tarjetas y sincronizó contadores del mazo
-                  setIsAiModalOpen(false);
+                  // HandwrittenNotesUploader ya refrescó las tarjetas y sincronizó contadores del mazo.
+                  // El modal sigue abierto para mostrar «Seguir desde la foto X» o «Finalizar».
                 }}
                 onCancel={() => setIsAiModalOpen(false)}
               />
