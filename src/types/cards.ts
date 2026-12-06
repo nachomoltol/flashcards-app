@@ -32,6 +32,9 @@ export interface GenerateCardsResult {
    * En ambos casos nextCursorPage apunta a la primera página NO procesada.
    */
   stopReason?: 'time_budget' | 'page_failed';
+  /** Vídeos de YouTube por tramos: segundo donde empieza el siguiente lote (null = vídeo terminado). */
+  nextVideoStartSeconds?: number | null;
+  videoDurationSeconds?: number;
 }
 
 export type DocenteFormat =
@@ -87,6 +90,8 @@ export interface UrlCardInput {
   docenteFormat?: DocenteFormat;
   targetAudience?: TargetAudience;
   deviceId?: string;
+  /** Vídeos de YouTube: segundo desde el que sigue este lote. */
+  videoStartSeconds?: number;
 }
 
 export interface NoteImageInput {

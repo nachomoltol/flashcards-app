@@ -473,6 +473,8 @@
     "success_desc": "Cards have been added to your deck and are ready to study with FSRS.",
     "generate_another_batch": "Generate another batch",
     "continue_same_link": "Keep generating from this link",
+    "video_finished": "You reached the end of the video · Finish",
+    "continue_video_from": "Continue the video from {from} (length {total})",
     "core_covered_title": "Core concepts covered",
     "core_covered_desc": "Gemini covered the essential concepts of this link. If you request another batch, AI will dive into secondary details, advanced nuances, and specifics.",
     "preview_title": "Preview of generated cards ({count})",

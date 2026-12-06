@@ -19,6 +19,14 @@ interface UrlCardGeneratorProps {
   onMeticulousChange?: (val: boolean) => void;
 }
 
+function formatVideoClock(totalSeconds: number): string {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const sec = Math.floor(totalSeconds % 60);
+  const mm = String(m).padStart(h > 0 ? 2 : 1, '0');
+  return h > 0 ? `${h}:${mm}:${String(sec).padStart(2, '0')}` : `${mm}:${String(sec).padStart(2, '0')}`;
+}
+
 export function UrlCardGenerator({
   deckId,
   onSuccess,
@@ -43,6 +51,8 @@ export function UrlCardGenerator({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successCount, setSuccessCount] = useState<number>(0);
   const [coreExhausted, setCoreExhausted] = useState<boolean>(false);
+  // Vídeos de YouTube por tramos: por dónde va el vídeo (como el cursor de páginas de un PDF)
+  const [videoProgress, setVideoProgress] = useState<{ url: string; next: number | null; duration: number } | null>(null);
   const [isMeticulousPhase, setIsMeticulousPhase] = useState<boolean>(
     () => Boolean(initialMeticulousPhase)
   );
@@ -158,7 +168,23 @@ export function UrlCardGenerator({
         coreExhaustedPrevious: coreExhausted || isMeticulousPhase,
         deviceId: clientDeviceId,
         accessToken,
+        videoStartSeconds:
+          videoProgress && videoProgress.url === url.trim() && videoProgress.next !== null
+            ? videoProgress.next
+            : undefined,
       });
+
+      if (typeof result.videoDurationSeconds === 'number') {
+        setVideoProgress({
+          url: url.trim(),
+          next: result.nextVideoStartSeconds ?? null,
+          duration: result.videoDurationSeconds,
+        });
+      } else {
+        setVideoProgress(null);
+      }
+      const isVideoBySegments = typeof result.videoDurationSeconds === 'number';
+      const videoFinished = isVideoBySegments && (result.nextVideoStartSeconds ?? null) === null;
 
       if (!result.success || !result.cards) {
         if (
@@ -201,7 +227,7 @@ export function UrlCardGenerator({
       const savedCount = saved.length;
 
       // FASE 2: Notificación si el contenido no tenía suficientes conceptos únicos
-      if (result.cards.length < cardCount) {
+      if (result.cards.length < cardCount && (!isVideoBySegments || videoFinished)) {
         setMaterialExhaustedNotice({
           generated: result.cards.length,
           requested: cardCount,
@@ -211,9 +237,10 @@ export function UrlCardGenerator({
       }
 
       // Rigor en advertencias: Solo cuando la lista troncal se vacíe matemáticamente o el material se agote
-      const isExhausted =
-        Boolean(result.core_exhausted) ||
-        (result.cards.length < cardCount && result.cards.length > 0);
+      const isExhausted = isVideoBySegments
+        ? videoFinished
+        : Boolean(result.core_exhausted) ||
+          (result.cards.length < cardCount && result.cards.length > 0);
 
       if (isExhausted) {
         setIsMeticulousPhase(true);
@@ -305,16 +332,30 @@ export function UrlCardGenerator({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setGeneratedCardsPreview([]);
-              void handleGenerate();
-            }}
-            className="w-full py-3 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-950/20"
-          >
-            {t('url_generator.continue_same_link', 'Seguir generando de este enlace')}
-          </button>
+          {videoProgress && videoProgress.url === url.trim() && videoProgress.next === null ? (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="w-full py-3 rounded-xl text-sm font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-lg shadow-emerald-950/20"
+            >
+              {t('url_generator.video_finished', 'Has llegado al final del vídeo · Finalizar')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setGeneratedCardsPreview([]);
+                void handleGenerate();
+              }}
+              className="w-full py-3 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-950/20"
+            >
+              {videoProgress && videoProgress.url === url.trim() && videoProgress.next !== null
+                ? t('url_generator.continue_video_from', 'Seguir con el vídeo desde el minuto {from} (dura {total})')
+                    .replace('{from}', formatVideoClock(videoProgress.next))
+                    .replace('{total}', formatVideoClock(videoProgress.duration))
+                : t('url_generator.continue_same_link', 'Seguir generando de este enlace')}
+            </button>
+          )}
 
           {/* FASE 2: Notificación de Límite de Material Agotado */}
           {materialExhaustedNotice && (
