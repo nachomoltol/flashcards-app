@@ -4926,9 +4926,20 @@ REGLA ESTRICTA: Debes ignorar el resto del contenido y extraer la información E
         ? `Debes analizar el contenido dando PRIORIDAD ABSOLUTA a la sección solicitada ("${focusInstruction}"). ${targetCountDirective} Extrae la información EXCLUSIVAMENTE de esa parte.`
         : `Debes analizar el contenido completo. ${targetCountDirective} Cubre los conceptos clave de forma equitativa desde el principio hasta el final del contenido.`);
 
+    // Los vídeos largos tienden a resumirse en pocos conceptos: se obliga a recorrerlos por tramos.
+    const videoCoverageDirective = isYouTube
+      ? `
+COBERTURA OBLIGATORIA DEL VÍDEO COMPLETO:
+- Recorre el vídeo ENTERO, del primer al último minuto, por tramos de unos 2 minutos. No te quedes con un resumen general: en cada tramo anota en "conceptos_identificados" TODOS los hechos evaluables (definiciones, pasos de cada proceso, nombres de enzimas o elementos, cifras, causas y consecuencias, ejemplos y excepciones), empezando cada uno con su minuto aproximado, por ejemplo "[07:30] ...".
+- Usa tanto lo que se dice como lo que aparece en pantalla (diapositivas, esquemas, fórmulas, tablas y rótulos).
+- Un proceso con varios pasos da para varias tarjetas: una por paso, enzima o dato relevante, no una sola tarjeta global.
+- Un vídeo de clase de más de 10 minutos casi siempre contiene material para el objetivo de ${targetCount} tarjetas: solo devuelve menos si de verdad has evaluado ya cada hecho de cada tramo.
+`
+      : '';
+
     const promptText = `Eres un pedagogo experto en diseño pedagógico y repetición espaciada (algoritmo FSRS).
 ${coverageText} Fuente: ${sourceLabel} ("${sourceRef}").
-
+${videoCoverageDirective}
 ${RIGOR_WARNING_DIRECTIVE}
 
 ${focusRuleSection ? `${focusRuleSection}\n\n` : ''}${getGlobalRules(cardFormat, targetCount, existingCards.length, pedagogicalMode, docenteFormat, targetAudience, false, isPracticalMode)}
