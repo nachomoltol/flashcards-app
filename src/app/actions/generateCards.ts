@@ -1380,11 +1380,21 @@ Explicación: ${explicacion}`,
  * Palabras que delatan una afirmación falsa de V/F: negaciones y absolutos. Un alumno acierta
  * "Falso" solo con verlas, sin saber el tema. Vale para cualquier materia (español e inglés).
  */
-const TRUE_FALSE_GIVEAWAY_REGEX =
-  /(?<![\p{L}\p{N}])(no|ni|nunca|jam[aá]s|siempre|s[oó]lo|solamente|[uú]nicamente|exclusivamente|todos|todas|ninguno|ninguna|ning[uú]n|nadie|nada|perfectamente|totalmente|completamente|absolutamente|not|never|always|only|none|nobody|perfectly|completely|entirely)(?![\p{L}\p{N}])/iu;
+// Se comprueba palabra a palabra (sin expresiones regulares avanzadas, que el compilador puede alterar).
+const TRUE_FALSE_GIVEAWAY_WORDS = new Set([
+  'no', 'ni', 'nunca', 'jamas', 'siempre', 'solo', 'solamente', 'unicamente', 'exclusivamente',
+  'todos', 'todas', 'ninguno', 'ninguna', 'ningun', 'nadie', 'nada', 'perfectamente', 'totalmente',
+  'completamente', 'absolutamente', 'not', 'never', 'always', 'only', 'none', 'nobody', 'perfectly',
+  'completely', 'entirely',
+]);
 
 function hasTrueFalseGiveaway(statement: string): boolean {
-  return TRUE_FALSE_GIVEAWAY_REGEX.test(statement || '');
+  const words = (statement || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .split(/[^a-z0-9ñ]+/);
+  return words.some((w) => TRUE_FALSE_GIVEAWAY_WORDS.has(w));
 }
 
 /**
@@ -1407,6 +1417,11 @@ async function fixGiveawayFalseStatements(
       if (!isTrueFalseCard(c) || getTrueFalseKind(c) !== 'false') return;
       if (hasTrueFalseGiveaway(c.question || c.front || '') || hasTrueFalseGiveaway(c.front || '')) chosen.push(i);
     });
+    if (attempt === 1) {
+      const tf = cards.filter(isTrueFalseCard).length;
+      const falses = cards.filter((c) => isTrueFalseCard(c) && getTrueFalseKind(c) === 'false').length;
+      console.log(`[V/F] Revisión de falsas que se delatan: ${tf} V/F, ${falses} falsas, ${chosen.length} con palabras delatoras.`);
+    }
     if (chosen.length === 0) return cards;
     console.log(`[V/F] Intento ${attempt}: ${chosen.length} falsas se delatan con palabras como "no" o "solo"; se reescriben.`);
 
