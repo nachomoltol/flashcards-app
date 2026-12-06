@@ -1,4 +1,5 @@
 import type { GeneratedCard } from '@/types/cards';
+import { hasPositionalOptionReference } from '@/lib/multipleChoiceShuffle';
 
 /**
  * Función universal de saneamiento de prefijos de opciones.
@@ -111,6 +112,119 @@ export function randomizeMultipleChoiceCard(card: GeneratedCard): GeneratedCard 
   if (card.cardFormat !== 'multiple_choice') {
     return card;
   }
+  const parsed = parseMultipleChoiceCard(card);
+  // Si no hay suficientes opciones para barajar, devolver la tarjeta original
+  if (!parsed) {
+    return card;
+  }
+  // PASO 4: Fallback de seguridad final (primera opción)
+  const correctOpt = parsed.correctOpt ?? parsed.options[0];
+  return buildReorderedCard(card, parsed, shuffleArray(parsed.options), correctOpt);
+}
+
+/**
+ * Indica si la opción correcta de una tarjeta multiple_choice se puede identificar con certeza
+ * (sin recurrir al fallback "primera opción"). Las tarjetas no multiple_choice o no parseables devuelven true.
+ */
+export function hasIdentifiableCorrectOption(card: GeneratedCard): boolean {
+  if (card.cardFormat !== 'multiple_choice') return true;
+  const parsed = parseMultipleChoiceCard(card);
+  if (!parsed) return true;
+  return parsed.correctOpt !== undefined;
+}
+
+/**
+ * Mueve la opción correcta a la posición targetIndex (0-3) sin alterar el orden relativo del resto.
+ * No actúa si la tarjeta no es multiple_choice, no tiene exactamente 4 opciones, tiene referencias
+ * posicionales ("todas las anteriores", "a y b"...) o no se puede identificar la correcta.
+ */
+export function placeCorrectOptionAt(card: GeneratedCard, targetIndex: number): GeneratedCard {
+  if (card.cardFormat !== 'multiple_choice') return card;
+  if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex > 3) return card;
+  const parsed = parseMultipleChoiceCard(card);
+  if (!parsed || parsed.options.length !== 4 || !parsed.correctOpt) return card;
+  if (hasPositionalOptionReference(parsed.options.map((o) => ({ key: o.origKey, text: o.text })))) {
+    return card;
+  }
+  const correctOpt = parsed.correctOpt;
+  const others = parsed.options.filter((o) => o !== correctOpt);
+  const ordered = [...others.slice(0, targetIndex), correctOpt, ...others.slice(targetIndex)];
+  return buildReorderedCard(card, parsed, ordered, correctOpt);
+}
+
+function getBackLetterIndex(back: string | undefined): number {
+  const m = (back || '').match(/^\s*(?:\*\*)?\(?([a-dA-D])\s*[\)\.\-\]\:]/);
+  return m ? m[1].toLowerCase().charCodeAt(0) - 97 : -1;
+}
+
+/**
+ * Cuenta cuántas veces aparece cada letra (a-d) como letra inicial del reverso en una lista de tarjetas.
+ */
+export function countCorrectLetters(items: { back?: string }[]): number[] {
+  const counts = [0, 0, 0, 0];
+  for (const item of items) {
+    const idx = getBackLetterIndex(item.back);
+    if (idx >= 0 && idx < 4) counts[idx]++;
+  }
+  return counts;
+}
+
+/**
+ * Reparte de forma equilibrada la letra de la respuesta correcta entre las tarjetas multiple_choice elegibles:
+ * procesa las tarjetas en orden aleatorio y asigna a cada una la letra con menor recuento en ese momento
+ * (sumando los recuentos previos del mazo si se conocen; empates al azar). Mantiene el orden de la lista.
+ */
+export function assignBalancedCorrectPositions(
+  cards: GeneratedCard[],
+  existingLetterCounts?: number[]
+): GeneratedCard[] {
+  const counts = [0, 1, 2, 3].map((i) => existingLetterCounts?.[i] ?? 0);
+  const eligible: number[] = [];
+
+  cards.forEach((card, i) => {
+    let isEligible = false;
+    if (card.cardFormat === 'multiple_choice') {
+      const parsed = parseMultipleChoiceCard(card);
+      isEligible =
+        !!parsed &&
+        parsed.options.length === 4 &&
+        !!parsed.correctOpt &&
+        !hasPositionalOptionReference(parsed.options.map((o) => ({ key: o.origKey, text: o.text })));
+      if (!isEligible && parsed && parsed.options.length === 4) {
+        const idx = getBackLetterIndex(card.back);
+        if (idx >= 0) counts[idx]++;
+      }
+    }
+    if (isEligible) eligible.push(i);
+  });
+
+  const result = [...cards];
+  for (const i of shuffleArray(eligible)) {
+    const min = Math.min(...counts);
+    const candidates = [0, 1, 2, 3].filter((l) => counts[l] === min);
+    const target = candidates[Math.floor(Math.random() * candidates.length)];
+    result[i] = placeCorrectOptionAt(cards[i], target);
+    counts[target]++;
+  }
+  return result;
+}
+
+interface ParsedMultipleChoiceCard {
+  rawQuestion: string;
+  cleanQuestion: string;
+  options: { origKey: string; text: string }[];
+  backTrimmed: string;
+  backLetterMatch: RegExpMatchArray | null;
+  strictLetterRegex: RegExp;
+  /** Opción correcta identificada con certeza (pasos 1-3); undefined si no se pudo identificar. */
+  correctOpt: { origKey: string; text: string } | undefined;
+}
+
+/**
+ * Parsea front/back de una tarjeta multiple_choice y localiza la opción correcta (pasos 1-3).
+ * Devuelve null si no hay al menos 2 opciones parseables.
+ */
+function parseMultipleChoiceCard(card: GeneratedCard): ParsedMultipleChoiceCard | null {
 
   const cleanFront = card.front.trim();
 
@@ -177,7 +291,7 @@ export function randomizeMultipleChoiceCard(card: GeneratedCard): GeneratedCard 
 
   // Si no hay suficientes opciones para barajar, devolver la tarjeta original
   if (options.length < 2) {
-    return card;
+    return null;
   }
 
   const cleanQuestion = rawQuestion
@@ -243,13 +357,17 @@ export function randomizeMultipleChoiceCard(card: GeneratedCard): GeneratedCard 
     });
   }
 
-  // PASO 4: Fallback de seguridad final (primera opción)
-  if (!correctOpt) {
-    correctOpt = options[0];
-  }
+  return { rawQuestion, cleanQuestion, options, backTrimmed, backLetterMatch, strictLetterRegex, correctOpt };
+}
 
-  // 3. Aplicar algoritmo de mezcla Fisher-Yates
-  const shuffledOptions = shuffleArray(options);
+function buildReorderedCard(
+  card: GeneratedCard,
+  parsed: ParsedMultipleChoiceCard,
+  orderedOptions: { origKey: string; text: string }[],
+  correctOpt: { origKey: string; text: string }
+): GeneratedCard {
+  const { rawQuestion, cleanQuestion, backTrimmed, backLetterMatch, strictLetterRegex } = parsed;
+  const shuffledOptions = orderedOptions;
 
   // 4. Asignar las nuevas letras a, b, c, d y recalcular el índice de la opción correcta
   const letters = ['a', 'b', 'c', 'd', 'e', 'f'];

@@ -1290,7 +1290,11 @@ export function DocumentUploader({
               </svg>
             </div>
             <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
-              {t('ai_uploader.success_title', '¡{count} Tarjetas Generadas y Guardadas!').replace('{count}', String(successCount))}
+              {successCount === 0
+                ? language === 'en'
+                  ? 'Document completed'
+                  : '¡Documento completado!'
+                : t('ai_uploader.success_title', '¡{count} Tarjetas Generadas y Guardadas!').replace('{count}', String(successCount))}
             </h3>
           </div>
 

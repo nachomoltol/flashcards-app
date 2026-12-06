@@ -17,11 +17,18 @@ ESTRUCTURA DEL ENUNCIADO:
 2. ELIMINACIÓN DEL REQUISITO DE COMBINAR MÚLTIPLES VARIABLES:
    Se permite tanto el planteamiento de casos que integren variables como mini-escenarios directos focalizados en un único concepto clave cuando sea necesario para evaluar una definición funcional, un origen o un mecanismo base sin dejarlo fuera del mazo.
 
-3. CÓMO PREGUNTAR CONCEPTOS BASE DE FORMA PRÁCTICA (SIN PREGUNTA TEÓRICA PLANA):
-   Para evaluar una definición, fuente o función básica en Modo Práctico sin caer en la pregunta teórica plana ('¿Qué es X?'), plantea una situación real breve donde ese concepto, fuente o mecanismo esté ocurriendo o sea necesario elegirlo (ej. un caso clínico breve, una elección de pauta nutricional, una situación técnica o procesal concreta) y pregunta cuál es el elemento implicado, la decisión correcta o el mecanismo que explica lo que sucede en el caso.
+3. CÓMO PREGUNTAR CONCEPTOS BASE DE FORMA PRÁCTICA:
+   Una definición pura puede preguntarse de forma directa. Usa un caso solo cuando sea natural y no altere el dato del texto: una situación real breve donde ese concepto, fuente o mecanismo esté ocurriendo o sea necesario elegirlo, preguntando cuál es el elemento implicado, la decisión correcta o el mecanismo que explica lo que sucede. El caso no puede cambiar el dato del texto ni mezclar dos datos distintos.
+   Varía los contextos de los casos (cocina, deporte, etiqueta de un producto, comedor escolar, vida diaria), no uses siempre un paciente o caso clínico.
 
 4. DISTRACTORES PRÁCTICOS:
-   Las opciones incorrectas deben representar fallos de juicio plausibles, errores procedimentales frecuentes o vías de intervención alternativas pero contraindicadas en ese supuesto concreto.`;
+   Las opciones incorrectas deben representar fallos de juicio plausibles, errores procedimentales frecuentes o vías de intervención alternativas pero contraindicadas en ese supuesto concreto. Los distractores prácticos deben poder descartarse con la información del texto fuente, sin recurrir a conocimiento externo.
+
+5. FORMATO BASIC:
+   Si el formato es basic (respuesta abierta), el reverso incluye la respuesta modelo y, entre paréntesis, de 2 a 4 ideas imprescindibles que debe contener una buena respuesta.
+
+6. CÁLCULO O DECISIÓN:
+   En cada lote de 30 tarjetas incluye al menos 5 que exijan un cálculo o una decisión, solo cuando el texto aporte datos para ello; no inventes datos.`;
 
 /**
  * DIRECTIVA UNIVERSAL DE CALIBRACIÓN PSICOMÉTRICA DE DISTRACTORES (ZERO-OBVIOUS / ANTI-HEURÍSTICAS):
@@ -39,7 +46,7 @@ La validez y calidad técnica de una prueba depende primordialmente de la plausi
    Los distractores deben originarse EXCLUSIVAMENTE a partir de estas 4 categorías de error conceptual:
    a) Confusión de Mecanismos Cruzados o Entidades Análogas: Asignar la función, característica o efecto de un concepto cercano de la misma familia temática (ej. intercambiar las funciones de dos enzimas afines, dos artículos de leyes correlativas o dos protocolos de red).
    b) Umbrales Cuantitativos Limítrofes y Rangos Intercambiados: En preguntas numéricas o de dosis/plazos, utilizar valores cuantitativos que figuren en otras partes del mismo tema (ej. usar el límite máximo en vez del mínimo, o un rango perteneciente a otra categoría del texto), NUNCA cifras inventadas o disparatadas (evita '9999 días' o '0%').
-   c) Afirmaciones Ciertas pero No Pertinentes: Opciones que expresan un hecho rigurosamente verídico según el texto, pero que NO responden a la pregunta formulada o a las condiciones específicas del caso.
+   c) Afirmaciones Ciertas pero No Pertinentes: Opciones que expresan un hecho rigurosamente verídico según el texto, pero que NO responden a la pregunta formulada o a las condiciones específicas del caso, siempre que no pueda defenderse razonablemente como respuesta correcta a la pregunta tal como está redactada; si dudas, cambia ese distractor por otro claramente falso.
    d) Inversión Causa-Efecto y Falsos Amigos: Intercambiar el orden temporal de una secuencia, invertir una relación de causa/consecuencia o utilizar términos con etimología o apariencia similar pero significado conceptual opuesto.
 
 3. SIMETRÍA ESTRUCTURAL Y LINGÜÍSTICA (ANTI-PISTAS DE EXAMEN):
@@ -47,7 +54,7 @@ La validez y calidad técnica de una prueba depende primordialmente de la plausi
    - Paralelismo Sintáctico y Anti-Eco Léxico: Todas las opciones deben compartir la misma estructura gramatical (mismo tiempo verbal, misma categoría gramatical de inicio y registro técnico). Evita que la opción correcta sea la única que repite literalmente palabras clave del enunciado.
    - Prohibición de Absolutos Reveladores: No emplees calificadores absolutos ('siempre', 'nunca', 'en ningún caso') en los distractores para delatarlos artificialmente mientras la opción correcta usa un lenguaje moderado.
    - Prohibición de Opciones Meta-Referenciales (Compatible con Barajado Aleatorio): Queda TERMINANTEMENTE PROHIBIDO generar opciones dependientes del orden o que referencien letras, como 'Todas las anteriores', 'Ninguna de las anteriores', 'Todas son correctas', 'Ninguna es correcta' o 'A y B son ciertas', dado que las alternativas se barajan aleatoriamente tras la generación.
-   - Prioridad de Cobertura en Páginas de Concepto Único: La pregunta y la respuesta correcta DEBEN anclarse al 100% en el texto fuente. Para los 3 distractores, prioriza términos del mismo texto; si la página actual solo desarrolla una única entidad y no contiene suficientes elementos para 3 distractores, utiliza términos técnicos plausibles del mismo campo disciplinar exclusivamente como distractores falsos en lugar de crear negaciones obvias o reducir el número de preguntas.
+   - Prioridad de Cobertura en Páginas de Concepto Único: La pregunta y la respuesta correcta DEBEN anclarse al 100% en el texto fuente. Para los 3 distractores, prioriza términos del mismo texto; si la página actual solo desarrolla una única entidad y no contiene suficientes elementos para 3 distractores, utiliza términos técnicos plausibles del mismo campo disciplinar exclusivamente como distractores falsos en lugar de crear negaciones obvias o reducir el número de preguntas; esos términos de otro lugar deben ser claramente falsos respecto al texto y nunca ciertos en la realidad.
 
 4. CALIBRACIÓN ESPECÍFICA EN FORMATOS ALTERNATIVOS:
    - En 'true_false': La premisa falsa debe construirse alterando sutilmente un matiz crítico, un condicional o un factor limitante de un concepto verídico. PROHIBIDO crear afirmaciones ridículas o invertir una verdad mediante negaciones gramaticales forzadas o burdas.
@@ -82,7 +89,7 @@ Antes de emitir cada tarjeta en el JSON final, realiza obligatoriamente una veri
    - El número entero "correct_option_index" (0 a 3) DEBE coincidir con precisión milimétrica con la posición de dicha opción ganadora en el array "options".
    - Queda ESTRICTAMENTE PROHIBIDO cualquier desajuste lógico o numérico (ejemplo: si la justificación concluye que la respuesta válida son "4 calorías" o "el plazo es de 10 días", el índice 'correct_option_index' bajo ninguna circunstancia puede apuntar a la opción de '7 calorías' o '15 días').
 2. DISTRACTORES PLAUSIBLES PERO INEQUÍVOCAMENTE FALSOS:
-   - Las alternativas incorrectas deben pertenecer al dominio temático del texto para exigir discriminación real, pero deben ser indiscutiblemente falsas, incompletas o no aplicables frente al caso planteado.
+   - Las alternativas incorrectas deben pertenecer al dominio temático del texto para exigir discriminación real, pero deben ser indiscutiblemente falsas, incompletas o no aplicables frente al caso planteado. Antes de cerrar cada pregunta tipo test, comprueba que EXACTAMENTE una opción responde a la pregunta según el texto y que ninguna otra puede defenderse. La respuesta correcta debe ser del mismo tipo que lo que pide el enunciado: si pregunta por una condición, un proceso o un alimento, la respuesta es esa condición, proceso o alimento, nunca una cifra suelta (y al revés). Si el enunciado da un dato (por ejemplo, una glucemia de 135 mg/dl), ese dato debe coincidir con lo que afirma la justificación.
 3. CONCORDANCIA EN VERDADERO/FALSO Y CLOZE:
    - En tarjetas 'true_false', si el texto de la justificación demuestra que la premisa es errónea, la respuesta en 'back' DEBE comenzar categóricamente con '**Falso**', y viceversa.
    - En tarjetas 'cloze', la palabra o fórmula revelada en el reverso DEBE encajar gramatical y conceptualmente con exactitud en el espacio marcado con [...] en el anverso.
@@ -244,7 +251,7 @@ ENFOQUE OPERATIVO EN MODO NORMAL (META ADAPTATIVA DE 8 A 12 TARJETAS POR PÁGINA
 2. CERO REDUNDANCIA TEXTO-CUADRO RESUMEN:
    Si un concepto, función, regla o patología ya fue evaluado desde el texto en prosa, queda TERMINANTEMENTE PROHIBIDO generar una segunda pregunta sobre ese mismo hecho desde un cuadro resumen o esquema sintético (y viceversa). Un hecho evaluado en el texto = cero preguntas adicionales repetitivas desde su cuadro resumen.
 3. TABLAS DE DATOS SIN MICRO-DESPIECE:
-   En tablas de baremos, valores de ingesta, mediciones o clasificaciones complejas, extrae los valores generales principales y las excepciones clínicas o normativas más destacadas, pero NO despieces fila por fila los subgrupos secundarios ni los tramos específicos por edad o subcategorías accesorias (reservados al Modo Exhaustivo).
+   En tablas de baremos, valores de ingesta, mediciones o clasificaciones complejas, extrae los valores generales principales y las excepciones clínicas o normativas más destacadas, pero NO despieces fila por fila los subgrupos secundarios ni los tramos específicos por edad o subcategorías accesorias (reservados al Modo Exhaustivo). Como máximo 2 preguntas por tabla, sobre los casos más claros.
 4. EXCLUSIÓN DE PERIFERIA:
    Omite pies de figura, notas al pie de tablas y recuadros de curiosidades o cuadros anecdóticos (reservados al Modo Exhaustivo). Reserva las 8 a 12 tarjetas de la página para el conocimiento troncal indispensable.`;
 }
@@ -259,6 +266,7 @@ export const EXHAUSTIVE_TABLES_DIRECTIVE = `### DIRECTIVA DE TABLAS, CUADROS Y P
 2. SACAR PUNTA A TODOS LOS CUADROS Y TABLAS CON SENTIDO PRÁCTICO Y DE ESTUDIO:
    - Desglosa FILA POR FILA todas las tablas y cuadros de la página (generando entre 8 y 16 preguntas cuando la tabla sea completa) con verdadero SENTIDO PRÁCTICO Y UTILIDAD DE ESTUDIO: evalúa de forma independiente las definiciones, orígenes/fuentes, funciones, mecanismos, síntomas/deficiencias, comparaciones según condición o estado, valores extremos (máximo y mínimo de cada categoría) y notas al pie.
    - Verifica siempre la alineación exacta de fila y columna para no cruzar datos entre filas distintas.
+   - Copia cada cifra EXACTAMENTE como aparece en su fila y columna (no la redondees ni la tomes de otra fila). Si una cifra o su fila no se leen con claridad, NO la conviertas en pregunta.
 3. PIES DE IMAGEN, ESQUEMAS Y RECUADROS RELEVANTES:
    - Exprime también los pies de figura, esquemas, ilustraciones explicadas y recuadros laterales o de vocabulario siempre que contengan definiciones, mecanismos o datos relevantes dignos de estudio.`;
 
@@ -345,7 +353,7 @@ ${didacticTranslationClause}`;
     case '15-17_years':
       audienceInstruction = `🎯 CALIBRACIÓN PEDAGÓGICA UNIVERSAL - BACHILLERATO / SECUNDARIA SUPERIOR (15 A 17 AÑOS / HIGH SCHOOL):
 - NIVEL COGNITIVO (TAXONOMÍA DE BLOOM): Aplicación y Análisis sistemático.
-- ENFOQUE: Relaciones sistémicas, mecanismos, procesos secuenciales, deducción lógica y dominio de la terminología técnica o formal de la disciplina.
+- ENFOQUE: Relaciones sistémicas, mecanismos, procesos secuenciales, deducción lógica y vocabulario de nivel bachillerato: usa términos técnicos solo si el texto los enseña y, cuando no sean necesarios, sustitúyelos por una explicación sencilla; frases claras sin subordinación innecesaria.
 - DIRECTIVA UNIVERSAL DE DISCRIMINACIÓN:
   * Exige análisis de dependencias multivariables, causas subyacentes, inferencias lógicas, etapas de procesos y justificaciones estructuradas.
   * Genera distractores plausibles que representen trampas de razonamiento, confusiones conceptuales o errores metodológicos frecuentes en la materia.
@@ -402,6 +410,7 @@ ${UNIVERSAL_BLOOM_PROPORTION_DIRECTIVE}`;
       formatInstruction = `📋 FORMATO DE EVALUACIÓN EXCLUSIVO: SOLO VERDADERO O FALSO (FORMATO "true_false"):
 - TODAS las tarjetas DEBEN ser formuladas estrictamente en formato "true_false".
 - En "front" formula una afirmación clara y categórica para evaluar.
+- Entre el 40 % y el 50 % de las afirmaciones del lote deben ser falsas. Una afirmación falsa se construye cambiando un dato de una verdadera (cifra, causa o término), nunca negándola con "no" ni con palabras absolutas como pista. Redacta con tus propias palabras: no copies frases literales del texto. En la explicación de una falsa indica cuál es la versión correcta.
 - En "back" indica obligatoriamente "Verdadero" o "Falso" acompañado de una justificación rigurosa basada en el texto. Queda terminantemente PROHIBIDO devolver tarjetas en otro formato.`;
       break;
     case 'cloze':
@@ -409,6 +418,7 @@ ${UNIVERSAL_BLOOM_PROPORTION_DIRECTIVE}`;
 - TODAS las tarjetas DEBEN ser formuladas estrictamente en formato "cloze".
 - En "front" presenta una oración o párrafo contextualizado ocultando el término clave exactamente con el marcador [...] (PROHIBIDO escribir la respuesta dentro de los corchetes en 'front' o 'question' y PROHIBIDO incluir símbolos de casilla ☐/□; escribe únicamente [...] donde deba ir el hueco y pon el término oculto en 'back').
 - Cada hueco [...] debe ocultar un término o concepto concreto (de 1 a 4 palabras máximo), nunca una lista de varias oraciones.
+- El hueco debe tener una única respuesta posible según el texto (si hay sinónimos, reformula la frase para que solo encaje un término). Oculta el concepto clave, no palabras que se deducen por la gramática. En el formato cloze normal usa un solo hueco por frase. Mezcla términos, cifras y relaciones causa-efecto; al menos un 20 % de los huecos deben ser cifras, rangos o relaciones causa-efecto cuando el texto los contenga. Cada frase debe entenderse sola.
 - En "back" incluye los términos ocultos con una explicación concisa. Queda terminantemente PROHIBIDO devolver tarjetas en otro formato.`;
       break;
     case 'basic':
@@ -430,11 +440,11 @@ ${UNIVERSAL_BLOOM_PROPORTION_DIRECTIVE}`;
       formatInstruction = `📝 FORMATO DE EVALUACIÓN: TEST VARIADO / MIXTO (LIBERTAD COMPLETA DE FORMATOS):
 - TIENES ABSOLUTA LIBERTAD para alternar dinámicamente entre los 4 formatos disponibles ("multiple_choice", "basic", "cloze", "true_false") según lo que mejor evalúe cada concepto y nivel taxonómico de Bloom:
   * "multiple_choice": Para discriminación de conceptos, reglas y opciones excluyentes. En "question" pon el enunciado limpio sin opciones; en "options" incluye exactamente 4 alternativas plausibles [0, 1, 2, 3]; en "correct_option_index" indica el índice entero (0 a 3); en "front" coloca la pregunta con sus 4 opciones a-d y en "back" la opción ganadora seguida de su justificación.
-  * "cloze": Para fijar definiciones exactas, vocabulario o términos técnicos. En "front" (y en "question") escribe la oración o párrafo contextualizado completo ocultando el término clave exactamente con el marcador [...] (PROHIBIDO escribir la respuesta dentro de los corchetes en 'front' o 'question' y PROHIBIDO incluir símbolos de casilla ☐/□; escribe únicamente [...] donde deba ir el hueco y pon el término oculto en 'back'). Cada hueco [...] debe ocultar un término o concepto concreto (de 1 a 4 palabras máximo), nunca una lista de varias oraciones; deja "options" vacío [].
-  * "true_false": Para evaluar afirmaciones críticas y contrastar errores comunes. En "front" (y en "question") escribe la afirmación completa y categórica a evaluar; en "back" indica obligatoriamente "Verdadero" o "Falso" seguido de su justificación rigurosa; deja "options" vacío [].
+  * "cloze": Para fijar definiciones exactas, vocabulario o términos técnicos. En "front" (y en "question") escribe la oración o párrafo contextualizado completo ocultando el término clave exactamente con el marcador [...] (PROHIBIDO escribir la respuesta dentro de los corchetes en 'front' o 'question' y PROHIBIDO incluir símbolos de casilla ☐/□; escribe únicamente [...] donde deba ir el hueco y pon el término oculto en 'back'). Cada hueco [...] debe ocultar un término o concepto concreto (de 1 a 4 palabras máximo), nunca una lista de varias oraciones; deja "options" vacío []. El hueco debe tener una única respuesta posible según el texto (si hay sinónimos, reformula la frase para que solo encaje un término). Oculta el concepto clave, no palabras que se deducen por la gramática. En el formato cloze normal usa un solo hueco por frase. Mezcla términos, cifras y relaciones causa-efecto; al menos un 20 % de los huecos deben ser cifras, rangos o relaciones causa-efecto cuando el texto los contenga. Cada frase debe entenderse sola.
+  * "true_false": Para evaluar afirmaciones críticas y contrastar errores comunes. En "front" (y en "question") escribe la afirmación completa y categórica a evaluar; en "back" indica obligatoriamente "Verdadero" o "Falso" seguido de su justificación rigurosa; deja "options" vacío []. Entre el 40 % y el 50 % de las afirmaciones del lote deben ser falsas. Una afirmación falsa se construye cambiando un dato de una verdadera (cifra, causa o término), nunca negándola con "no" ni con palabras absolutas como pista. Redacta con tus propias palabras: no copies frases literales del texto. En la explicación de una falsa indica cuál es la versión correcta.
   * "basic": Para conceptos clave o explicaciones breves. En "front" (y en "question") escribe la pregunta directa completa; en "back" redacta la respuesta directa y sintetizada; deja "options" vacío [].
 - 🚨 REGLA CRÍTICA DE CAMPOS EN FORMATO VARIADO: PROHIBIDO escribir el nombre del formato ("cloze", "true_false", "basic") dentro del campo "front". Tanto en "question" como en "front" debes escribir SIEMPRE el enunciado completo de la pregunta, la frase con [...] o la afirmación de Verdadero/Falso. El identificador del formato va EXCLUSIVAMENTE en la propiedad "cardFormat".
-- Diseña un conjunto variado y equilibrado de formatos respetando las cuotas de Bloom (30% básico, 40% intermedio, 30% avanzado).`;
+- Diseña un conjunto variado y equilibrado de formatos respetando las cuotas de Bloom (30% básico, 50% intermedio/aplicado, 20% avanzado).`;
       break;
   }
 

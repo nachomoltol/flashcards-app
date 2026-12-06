@@ -171,6 +171,14 @@ export function UrlCardGenerator({
           return;
         }
 
+        // Si todo lo generado ya estaba en el mazo, la siguiente tanda irá a buscar conceptos más finos
+        if (result.core_exhausted) {
+          setCoreExhausted(true);
+          setIsMeticulousPhase(true);
+          if (onMeticulousChange) {
+            onMeticulousChange(true);
+          }
+        }
         setStatus('error');
         setErrorMessage(result.error || (language === 'en' ? 'Could not generate cards from this link.' : 'No se pudieron generar tarjetas a partir de este enlace.'));
         return;

@@ -10,7 +10,14 @@ import { YoutubeTranscript } from 'youtube-transcript';
 import { createClient } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import { resolveServerAuthContext } from '@/lib/supabase/serverAuth';
-import { randomizeMultipleChoiceCard, stripOptionPrefix, sanitizeCardFrontText } from '@/lib/cardUtils';
+import {
+  randomizeMultipleChoiceCard,
+  hasIdentifiableCorrectOption,
+  assignBalancedCorrectPositions,
+  countCorrectLetters,
+  stripOptionPrefix,
+  sanitizeCardFrontText,
+} from '@/lib/cardUtils';
 import { deduplicateCandidateCards } from '@/lib/cardDeduplication';
 import { generateExhaustiveSummaryFromRawText } from '@/app/actions/generateDeckSummary';
 import { GEMINI_DEFAULT_MODEL } from '@/lib/aiConfig';
@@ -29,6 +36,7 @@ import {
   PAGE_CALL_TIMEOUT_MS,
   MULTI_PAGE_CALL_TIMEOUT_MS,
   TEXT_CALL_TIMEOUT_MS,
+  SOFT_TIME_BUDGET_MS,
   type GenerationClock,
   type GenerationMetrics,
   type GeminiFailureKind,
@@ -221,9 +229,10 @@ function getFormatRule(format: CardFormat = 'multiple_choice'): string {
       return `FORMATO OBLIGATORIO: Afirmación categórica. 
 - El campo 'front' DEBE contener la afirmación.
 - El campo 'back' DEBE contener dos partes obligatorias: 1) La palabra 'Verdadero' o 'Falso' en negrita al inicio. 2) Una línea en blanco seguida de: 'Explicación: [Fundamento científico/técnico que justifica inequívocamente la veracidad o falsedad de la afirmación basándose en el documento]'. NUNCA devuelvas solo 'Verdadero' o 'Falso'.
+- Entre el 40 % y el 50 % de las afirmaciones del lote deben ser falsas. Una afirmación falsa se construye cambiando un dato de una verdadera (cifra, causa o término), nunca negándola con "no" ni con palabras absolutas como pista. Redacta con tus propias palabras: no copies frases literales del texto. En la explicación de una falsa indica cuál es la versión correcta.
 - REGLA CRÍTICA: El array 'options' DEBE SER OMITIDO o estar VACÍO ([]). BAJO NINGÚN CONCEPTO generes opciones A, B, C, D.`;
     case 'cloze':
-      return 'FORMATO OBLIGATORIO: Texto con una palabra clave o concepto fundamental oculto (ej. usando corchetes [...] o el estándar que utilice el frontend). Asegura que el reverso proporcione el fundamento conceptual completo y contextualizado del dato consultado, sin respuestas monosilábicas. PROHIBIDO terminantemente generar 4 opciones de respuesta o formato de test múltiple. REGLA CRÍTICA: El array \'options\' DEBE SER OMITIDO o estar VACÍO ([]).';
+      return 'FORMATO OBLIGATORIO: Texto con una palabra clave o concepto fundamental oculto (ej. usando corchetes [...] o el estándar que utilice el frontend). Asegura que el reverso proporcione el fundamento conceptual completo y contextualizado del dato consultado, sin respuestas monosilábicas. PROHIBIDO terminantemente generar 4 opciones de respuesta o formato de test múltiple. REGLA CRÍTICA: El array \'options\' DEBE SER OMITIDO o estar VACÍO ([]). El hueco debe tener una única respuesta posible según el texto (si hay sinónimos, reformula la frase para que solo encaje un término). Oculta el concepto clave, no palabras que se deducen por la gramática. En el formato cloze normal usa un solo hueco por frase. Mezcla términos, cifras y relaciones causa-efecto; al menos un 20 % de los huecos deben ser cifras, rangos o relaciones causa-efecto cuando el texto los contenga. Cada frase debe entenderse sola.';
     case 'basic':
     default:
       return 'FORMATO OBLIGATORIO: Pregunta directa en el anverso. Asegura que el reverso proporcione el fundamento conceptual completo y contextualizado del dato consultado, sin respuestas monosilábicas. PROHIBIDO terminantemente generar 4 opciones de respuesta o formato de test múltiple. REGLA CRÍTICA: El array \'options\' DEBE SER OMITIDO o estar VACÍO ([]).';
@@ -266,6 +275,7 @@ ${MULTIPLE_CHOICE_PROCESS_DIRECTIVE}`;
 PROHIBIDO terminantemente generar opciones múltiples (a, b, c, d).
 - "front": Un texto explicativo riguroso con una palabra o frase clave oculta usando obligatoriamente la notación [...] (ejemplo: "El proceso mediante el cual las plantas convierten la luz solar en energía química se denomina [...]").
 - "back": El texto completo donde la palabra o frase clave revelada esté claramente resaltada con doble asterisco (ejemplo: "El proceso mediante el cual las plantas convierten la luz solar en energía química se denomina **fotosíntesis**"). Asegura que el reverso proporcione el fundamento conceptual completo y contextualizado del dato consultado, sin respuestas monosilábicas.
+- El hueco debe tener una única respuesta posible según el texto (si hay sinónimos, reformula la frase para que solo encaje un término). Oculta el concepto clave, no palabras que se deducen por la gramática. En el formato cloze normal usa un solo hueco por frase. Mezcla términos, cifras y relaciones causa-efecto; al menos un 20 % de los huecos deben ser cifras, rangos o relaciones causa-efecto cuando el texto los contenga. Cada frase debe entenderse sola.
 - "cardFormat": "cloze"
 - REGLA CRÍTICA: El array 'options' DEBE SER OMITIDO o estar VACÍO ([]).`;
 
@@ -276,6 +286,7 @@ PROHIBIDO terminantemente generar 4 opciones múltiples (a, b, c, d).
 - "back": El campo 'back' DEBE contener dos partes obligatorias:
 1) La palabra 'Verdadero' o 'Falso' en negrita al inicio (ej: '**Verdadero**' o '**Falso**').
 2) Una línea en blanco seguida de: 'Explicación: [Fundamento científico/técnico que justifica inequívocamente la veracidad o falsedad de la afirmación basándose en el documento]'. NUNCA devuelvas solo 'Verdadero' o 'Falso'.
+- Entre el 40 % y el 50 % de las afirmaciones del lote deben ser falsas. Una afirmación falsa se construye cambiando un dato de una verdadera (cifra, causa o término), nunca negándola con "no" ni con palabras absolutas como pista. Redacta con tus propias palabras: no copies frases literales del texto. En la explicación de una falsa indica cuál es la versión correcta.
 - "cardFormat": "true_false"
 - REGLA CRÍTICA: El array 'options' DEBE SER OMITIDO o estar VACÍO ([]). BAJO NINGÚN CONCEPTO generes opciones A, B, C, D.`;
 
@@ -337,10 +348,10 @@ REGLA DE INTEGRIDAD: Devuelve un objeto JSON estructurado con "inventario_factua
 
     case 'mixed_test':
     default:
-      return `FORMATO TEST VARIADO / MIXTO: Tienes absoluta libertad para alternar dinámicamente entre los 4 formatos ("multiple_choice", "basic", "cloze", "true_false") según lo que mejor evalúe cada concepto y nivel de la taxonomía de Bloom (30% básico, 40% intermedio, 30% avanzado).
+      return `FORMATO TEST VARIADO / MIXTO: Tienes absoluta libertad para alternar dinámicamente entre los 4 formatos ("multiple_choice", "basic", "cloze", "true_false") según lo que mejor evalúe cada concepto y nivel de la taxonomía de Bloom (30% básico, 50% intermedio/aplicado, 20% avanzado).
 - Si una tarjeta usa cardFormat: "multiple_choice", rellena "question" con el enunciado sin opciones, "options" con 4 alternativas [0, 1, 2, 3], "correct_option_index" (0 a 3), "front" con el enunciado y las 4 opciones a-d, y "back" con la opción correcta y su justificación.
-- Si una tarjeta usa cardFormat: "cloze", rellena TANTO "question" COMO "front" con la oración o párrafo completo ocultando el término clave exactamente con el marcador [...] (PROHIBIDO escribir la respuesta dentro de los corchetes en 'front' o 'question' y PROHIBIDO incluir símbolos de casilla ☐/□; escribe únicamente [...] donde deba ir el hueco y pon el término oculto en 'back'). Cada hueco [...] debe ocultar un término o concepto concreto (de 1 a 4 palabras máximo), nunca una lista de varias oraciones, y deja "options" vacío [].
-- Si una tarjeta usa cardFormat: "true_false", rellena TANTO "question" COMO "front" con la afirmación completa a evaluar, "back" con "Verdadero" o "Falso" más su justificación rigurosa, y deja "options" vacío [].
+- Si una tarjeta usa cardFormat: "cloze", rellena TANTO "question" COMO "front" con la oración o párrafo completo ocultando el término clave exactamente con el marcador [...] (PROHIBIDO escribir la respuesta dentro de los corchetes en 'front' o 'question' y PROHIBIDO incluir símbolos de casilla ☐/□; escribe únicamente [...] donde deba ir el hueco y pon el término oculto en 'back'). Cada hueco [...] debe ocultar un término o concepto concreto (de 1 a 4 palabras máximo), nunca una lista de varias oraciones, y deja "options" vacío []. El hueco debe tener una única respuesta posible según el texto (si hay sinónimos, reformula la frase para que solo encaje un término). Oculta el concepto clave, no palabras que se deducen por la gramática. En el formato cloze normal usa un solo hueco por frase. Mezcla términos, cifras y relaciones causa-efecto; al menos un 20 % de los huecos deben ser cifras, rangos o relaciones causa-efecto cuando el texto los contenga. Cada frase debe entenderse sola.
+- Si una tarjeta usa cardFormat: "true_false", rellena TANTO "question" COMO "front" con la afirmación completa a evaluar, "back" con "Verdadero" o "Falso" más su justificación rigurosa, y deja "options" vacío []. Entre el 40 % y el 50 % de las afirmaciones del lote deben ser falsas. Una afirmación falsa se construye cambiando un dato de una verdadera (cifra, causa o término), nunca negándola con "no" ni con palabras absolutas como pista. Redacta con tus propias palabras: no copies frases literales del texto. En la explicación de una falsa indica cuál es la versión correcta.
 - Si una tarjeta usa cardFormat: "basic", rellena TANTO "question" COMO "front" con la pregunta directa completa, "back" con la respuesta concisa, y deja "options" vacío [].
 - PROHIBIDO escribir el nombre del formato ("cloze", "true_false", "basic") dentro del campo "front". Tanto en "question" como en "front" debes escribir SIEMPRE el enunciado completo de la pregunta, la frase con [...] o la afirmación de Verdadero/Falso.
 
@@ -510,7 +521,7 @@ function getGlobalRules(
       case 'mixed_test':
       default:
         formatRule =
-          'FORMATO TEST VARIADO / MIXTO: Tienes libertad total para alternar dinámicamente entre "multiple_choice", "basic", "cloze" y "true_false" según cada concepto y nivel de la taxonomía de Bloom (30% básico, 40% intermedio, 30% avanzado).';
+          'FORMATO TEST VARIADO / MIXTO: Tienes libertad total para alternar dinámicamente entre "multiple_choice", "basic", "cloze" y "true_false" según cada concepto y nivel de la taxonomía de Bloom (30% básico, 50% intermedio/aplicado, 20% avanzado).';
         break;
     }
   } else {
@@ -552,10 +563,10 @@ function getGlobalRules(
   const sweepDirective = isExhaustiveMode ? EXHAUSTIVE_SWEEP_DIRECTIVE : COMPREHENSIVE_SWEEP_DIRECTIVE;
 
   return `REGLAS GLOBALES INQUEBRANTABLES DE BLINDAJE (ESTILO NOTEBOOKLM):
-1. REGLA DE ORO (Estilo NotebookLM): NO inventes información. Tu única fuente de verdad es el texto. Si un concepto, dato o respuesta no se puede deducir directa y explícitamente del texto proporcionado, DEBES omitirlo. No uses conocimiento previo externo.
+1. REGLA DE ORO (Estilo NotebookLM): NO inventes información. Tu única fuente de verdad es el texto. Si un concepto, dato o respuesta no se puede deducir directa y explícitamente del texto proporcionado, DEBES omitirlo. No uses conocimiento previo externo. Si el texto parece contradecirse o un dato resulta dudoso, no lo conviertas en pregunta.
 ${directiveRule}
 4. ${formatRule}
-5. PRECISIÓN Y GROUNDING: Toda pregunta, afirmación y respuesta correcta debe estar basada estricta y textualmente en el texto fuente. Para los distractores, prioriza elementos del propio texto; si una página breve desarrolla un único concepto sin alternativas suficientes, puedes emplear términos técnicos plausibles del mismo campo disciplinar exclusivamente como distractores falsos para no reducir el número de preguntas ni crear opciones absurdas.
+5. PRECISIÓN Y GROUNDING: Toda pregunta, afirmación y respuesta correcta debe estar basada estricta y textualmente en el texto fuente. Para los distractores, prioriza elementos del propio texto; si una página breve desarrolla un único concepto sin alternativas suficientes, puedes emplear términos técnicos plausibles del mismo campo disciplinar exclusivamente como distractores falsos para no reducir el número de preguntas ni crear opciones absurdas. Esos términos de otro lugar deben ser claramente falsos respecto al texto y nunca ciertos en la realidad.
 6. ACRÓNIMOS: Todo acrónimo debe ir acompañado obligatoriamente de su nombre completo si figura en la fuente (ejemplo: "ARN (Ácido Ribonucleico)", "TCP (Transmission Control Protocol)").
 7. INTEGRIDAD ESTRUCTURAL DEL JSON (PRIORIDAD ABSOLUTA): Debes devolver un objeto JSON válido con los campos "conceptos_identificados" (array de strings con conceptos clave no evaluados), "core_exhausted" (booleano) y "cards" (${cardRequirement}). Sé sintético y directo en el enunciado de las preguntas y opciones, y riguroso, explicativo y profundamente justificado en el reverso ("back"), incluyendo siempre la justificación técnica basada en la fuente.
 8. ${sweepDirective}
@@ -663,7 +674,7 @@ Para cada tarjeta, asigna un \`generation_index\` estrictamente secuencial (1, 2
   return {
     directive: `DIRECTIVA DE EXPANSIÓN (ANTI-DUPLICADOS): Intenta alcanzar hasta ${targetCount} tarjetas nuevas basándote en detalles minuciosos, tablas y datos de las imágenes.
 ${STRICT_GROUNDING_DIRECTIVE}
-ATENCIÓN: EL ESQUEMA JSON TE PERMITE DEVOLVER MENOS DE 30 TARJETAS. SI HAS AGOTADO EL MATERIAL NUEVO DEL TEXTO E IMÁGENES, DEBES DETENERTE Y DEVOLVER UN ARRAY MÁS CORTO (ej. 12, 18 o 25 tarjetas). NUNCA INVENTES NI REPITAS CONCEPTOS DEL HISTORIAL SÓLO PARA LLEGAR A LA CUOTA.
+ATENCIÓN: EL ESQUEMA JSON TE PERMITE DEVOLVER MENOS DE ${targetCount} TARJETAS. SI HAS AGOTADO EL MATERIAL NUEVO DEL TEXTO E IMÁGENES, DEBES DETENERTE Y DEVOLVER UN ARRAY MÁS CORTO (ej. 12, 18 o 25 tarjetas). NUNCA INVENTES NI REPITAS CONCEPTOS DEL HISTORIAL SÓLO PARA LLEGAR A LA CUOTA.
 
 ÍNDICE DE SEGUIMIENTO:
 Para cada tarjeta, asigna un \`generation_index\` estrictamente secuencial (1, 2, 3...). Detén la generación cuando alcances las ${targetCount} tarjetas o cuando hayas evaluado todos los conceptos únicos posibles sin duplicar nada del historial.`,
@@ -984,7 +995,7 @@ function processGeneratedCards(
   const allowedCards = parsedCards
     .filter((card) => !isDisallowedCardContent(card, allowTableMetadata))
     .filter((card) => isDocenteMode || card.relevance_tier !== 'C_trivial_filler');
-  return allowedCards.slice(0, targetCount).map((card, idx) => {
+  const mappedCards = allowedCards.map((card, idx) => {
     let front = (card.front || '').trim();
     let back = (card.back || '').trim();
     const resolvedFormat = (card.cardFormat as CardFormat) || cardFormat;
@@ -1184,8 +1195,159 @@ function processGeneratedCards(
       correct_option_index: card.correct_option_index,
     };
 
+    // Si la correcta no se puede identificar con certeza (antes se daba por buena la opción a), se descarta la tarjeta
+    if (!hasIdentifiableCorrectOption(cleaned)) {
+      return null;
+    }
     return randomizeMultipleChoiceCard(cleaned);
   });
+
+  const validCards = mappedCards.filter((c): c is GeneratedCard => c !== null);
+  const finalCards = validCards.slice(0, targetCount);
+  // Si se descartó alguna tarjeta, mantener la numeración generation_index correlativa
+  if (validCards.length !== mappedCards.length) {
+    return finalCards.map((c, i) => ({ ...c, generation_index: i + 1 }));
+  }
+  return finalCards;
+}
+
+/**
+ * Detecta si una tarjeta es Verdadero/Falso y si su respuesta es "Falso".
+ */
+function getTrueFalseKind(card: GeneratedCard): 'true' | 'false' | null {
+  const m = (card.back || '').trim().match(/^\s*(?:\*{1,2})?\s*(Verdadero|Falso)/i);
+  if (m) return m[1].toLowerCase() === 'falso' ? 'false' : 'true';
+  return null;
+}
+
+function isTrueFalseCard(card: GeneratedCard): boolean {
+  return card.cardFormat === 'true_false' || getTrueFalseKind(card) !== null;
+}
+
+const TRUE_FALSE_REBALANCE_TIMEOUT_MS = 15000;
+/** Solo se corrige el reparto V/F si quedan al menos 20 s antes del presupuesto blando (150 s). */
+const TRUE_FALSE_REBALANCE_MIN_REMAINING_MS = 20000;
+
+/**
+ * Si el lote tiene pocas afirmaciones falsas (< 35 % de las V/F), reescribe algunas verdaderas como falsas
+ * con UNA llamada corta a Gemini. Nunca lanza y no cuenta como generación (no toca cuotas).
+ */
+async function rebalanceTrueFalseCards(
+  cards: GeneratedCard[],
+  opts: { apiKey?: string; clock?: GenerationClock; language?: string }
+): Promise<GeneratedCard[]> {
+  try {
+    if (!opts.apiKey) return cards;
+    if (opts.clock && SOFT_TIME_BUDGET_MS - opts.clock.elapsedMs() < TRUE_FALSE_REBALANCE_MIN_REMAINING_MS) {
+      return cards;
+    }
+    const tfIndexes: number[] = [];
+    let falseCount = 0;
+    cards.forEach((c, i) => {
+      if (!isTrueFalseCard(c)) return;
+      tfIndexes.push(i);
+      if (getTrueFalseKind(c) === 'false') falseCount++;
+    });
+    const n = tfIndexes.length;
+    if (n < 2 || falseCount / n >= 0.35) return cards;
+
+    const k = Math.min(Math.max(1, Math.round(0.45 * n)) - falseCount, n - falseCount);
+    if (k <= 0) return cards;
+
+    const trueIndexes = tfIndexes.filter((i) => getTrueFalseKind(cards[i]) === 'true');
+    const chosen = [...trueIndexes].sort(() => Math.random() - 0.5).slice(0, k);
+    if (chosen.length === 0) return cards;
+
+    const items = chosen.map((cardIdx, id) => ({
+      id: id + 1,
+      afirmacion: (cards[cardIdx].question || cards[cardIdx].front || '').trim(),
+    }));
+    const lang = opts.language || 'es';
+    const prompt = `Reescribe cada afirmación VERDADERA como una afirmación FALSA cambiando un único dato verificable (una cifra, una causa o un término) por otro creíble.
+REGLAS: no uses "no", "nunca", "siempre" ni negaciones forzadas; no inventes un tema nuevo; mantén la misma estructura y longitud aproximada; la afirmación falsa debe ser claramente incorrecta respecto a la original.
+Para cada una devuelve "id", "afirmacion_falsa" y "explicacion" (breve, indicando cuál es la versión correcta, que es la afirmación original).
+Escribe todo en el idioma con código "${lang}".
+Responde SOLO con JSON: {"items":[{"id":1,"afirmacion_falsa":"...","explicacion":"..."}]}
+
+AFIRMACIONES:
+${JSON.stringify(items)}`;
+
+    const ai = new GoogleGenAI({ apiKey: opts.apiKey });
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 4096,
+            abortSignal: signal,
+          },
+        }),
+      TRUE_FALSE_REBALANCE_TIMEOUT_MS
+    );
+
+    let raw = (response.text || '').trim();
+    raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const parsed = JSON.parse(raw) as { items?: unknown };
+    if (!parsed || !Array.isArray(parsed.items)) return cards;
+
+    const result = [...cards];
+    for (const entry of parsed.items as Array<Record<string, unknown>>) {
+      const id = typeof entry?.id === 'number' ? entry.id : Number(entry?.id);
+      const item = items.find((it) => it.id === id);
+      if (!item) continue;
+      const falsa = typeof entry.afirmacion_falsa === 'string' ? entry.afirmacion_falsa.trim() : '';
+      const explicacion = typeof entry.explicacion === 'string' ? entry.explicacion.trim() : '';
+      if (!falsa || !explicacion) continue;
+      if (falsa.toLowerCase() === item.afirmacion.toLowerCase()) continue;
+      if (falsa.length < 10 || falsa.length > Math.max(400, item.afirmacion.length * 2)) continue;
+      if (explicacion.length > 600) continue;
+      const cardIdx = chosen[id - 1];
+      const original = result[cardIdx];
+      result[cardIdx] = {
+        ...original,
+        front: falsa,
+        back: `**Falso**
+
+Explicación: ${explicacion}`,
+        ...(original.question ? { question: falsa } : {}),
+      };
+    }
+    return result;
+  } catch (err) {
+    console.warn('[V/F] No se pudo reequilibrar las falsas (se mantiene el lote original):', err);
+    return cards;
+  }
+}
+
+/**
+ * Paso final común a todos los flujos de generación: repone falsas en V/F y reparte de forma
+ * equilibrada la letra de la respuesta correcta en las multiple_choice. Nunca lanza.
+ */
+async function finalizeGeneratedCards(
+  cards: GeneratedCard[],
+  opts: {
+    apiKey?: string;
+    clock?: GenerationClock;
+    language?: string;
+    existingCards?: ExistingCardHistoryItem[];
+  }
+): Promise<GeneratedCard[]> {
+  let result = cards;
+  try {
+    result = await rebalanceTrueFalseCards(result, opts);
+  } catch {
+    // ignorar: se conserva el lote tal cual
+  }
+  try {
+    const counts = countCorrectLetters(opts.existingCards || []);
+    result = assignBalancedCorrectPositions(result, counts);
+  } catch {
+    // ignorar: se conserva el orden actual
+  }
+  return result;
 }
 
 interface ParsedGeminiBatch {
@@ -2171,12 +2333,15 @@ ${languageDirective}`;
       );
     }
 
-    const processedCards = processGeneratedCards(
-      uniqueCards,
-      targetCount,
-      cardFormat,
-      isDocenteMode,
-      isDocenteMode
+    const processedCards = await finalizeGeneratedCards(
+      processGeneratedCards(
+        uniqueCards,
+        targetCount,
+        cardFormat,
+        isDocenteMode,
+        isDocenteMode
+      ),
+      { apiKey, clock, language, existingCards }
     );
 
     // Si tras purgar duplicados no se alcanzó la cuota solicitada, la materia troncal está agotándose
@@ -3295,12 +3460,15 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
         };
       }
 
-      const processedCards = processGeneratedCards(
-        tarjetasAcumuladas,
-        isDocenteMode ? targetCount : tarjetasAcumuladas.length,
-        cardFormat,
-        isDocenteMode,
-        isDocenteMode
+      const processedCards = await finalizeGeneratedCards(
+        processGeneratedCards(
+          tarjetasAcumuladas,
+          isDocenteMode ? targetCount : tarjetasAcumuladas.length,
+          cardFormat,
+          isDocenteMode,
+          isDocenteMode
+        ),
+        { apiKey, clock, language, existingCards }
       );
 
       // Nunca se cobra una generación que no entrega tarjetas
@@ -4143,12 +4311,15 @@ ${currentPageText}`;
         };
       }
 
-      const processedCards = processGeneratedCards(
-        tarjetasAcumuladas,
-        isDocenteMode ? targetCount : tarjetasAcumuladas.length,
-        cardFormat,
-        isDocenteMode,
-        isDocenteMode
+      const processedCards = await finalizeGeneratedCards(
+        processGeneratedCards(
+          tarjetasAcumuladas,
+          isDocenteMode ? targetCount : tarjetasAcumuladas.length,
+          cardFormat,
+          isDocenteMode,
+          isDocenteMode
+        ),
+        { apiKey, clock, language, existingCards }
       );
 
       // Nunca se cobra una generación que no entrega tarjetas
@@ -4533,12 +4704,15 @@ ${buildLanguageDirective(language)}`;
       );
     }
 
-    const processedCards = processGeneratedCards(
-      uniqueCards,
-      targetCount,
-      cardFormat,
-      isDocenteModeFallback,
-      isDocenteModeFallback
+    const processedCards = await finalizeGeneratedCards(
+      processGeneratedCards(
+        uniqueCards,
+        targetCount,
+        cardFormat,
+        isDocenteModeFallback,
+        isDocenteModeFallback
+      ),
+      { apiKey, clock, language, existingCards }
     );
 
     // Si tras purgar duplicados no se alcanzó la cuota solicitada, la materia troncal está agotándose
@@ -4546,7 +4720,32 @@ ${buildLanguageDirective(language)}`;
       coreExhausted = true;
     }
 
-    // Registrar uso en api_limits tras generación exitosa (siempre se cobra cuota, protegiendo la rentabilidad del SaaS)
+    const otherDocMetrics = {
+      source: 'documento_otro',
+      docente: isDocenteModeFallback,
+      format: cardFormat,
+      requested: targetCount,
+      candidates: candidateCards.length,
+      duplicatesRemoved: duplicateCount,
+      existingInDeck: existingCards.length,
+      elapsedMs: clock.elapsedMs(),
+      ...metrics,
+    };
+
+    // Nunca se cobra una generación que no entrega tarjetas
+    if (processedCards.length === 0) {
+      logGenerationMetrics({ ...otherDocMetrics, delivered: 0, stopReason: 'no_cards' });
+      return {
+        success: false,
+        core_exhausted: true,
+        error:
+          'No han salido tarjetas nuevas: todo lo que hay en este archivo ya estaba en el mazo o no se pudo leer. No se ha gastado ninguna generación.',
+      };
+    }
+
+    logGenerationMetrics({ ...otherDocMetrics, delivered: processedCards.length, stopReason: 'completed' });
+
+    // Registrar uso en api_limits tras generación exitosa (solo si se entregan tarjetas)
     if (apiCheck) {
       await recordApiUsage(apiCheck.userId, apiCheck.deviceId);
     }
@@ -4633,6 +4832,7 @@ export async function generateCardsFromUrlAction(
     docenteFormat = 'mixed_test',
     targetAudience = 'auto',
   } = input;
+  const urlStartedAt = Date.now();
 
   const cleanUrl = (url || '').trim();
   if (!cleanUrl) {
@@ -4983,15 +5183,44 @@ ${buildLanguageDirective(language)}`;
       coreExhausted = true;
     }
 
-    const processedCards = processGeneratedCards(
-      uniqueCards,
-      targetCount,
-      cardFormat,
-      isDocenteModeUrl,
-      isDocenteModeUrl
+    const processedCards = await finalizeGeneratedCards(
+      processGeneratedCards(
+        uniqueCards,
+        targetCount,
+        cardFormat,
+        isDocenteModeUrl,
+        isDocenteModeUrl
+      ),
+      { apiKey, language, existingCards }
     );
 
-    // Registrar uso en api_limits tras generación exitosa (siempre se cobra cuota, protegiendo la rentabilidad del SaaS)
+    const urlMetrics = {
+      source: 'url',
+      docente: isDocenteModeUrl,
+      format: cardFormat,
+      requested: targetCount,
+      candidates: parsedCards.length,
+      duplicatesRemoved: duplicateCount,
+      existingInDeck: existingCards.length,
+      elapsedMs: Date.now() - urlStartedAt,
+    };
+
+    // Nunca se cobra una generación que no entrega tarjetas
+    if (processedCards.length === 0) {
+      logGenerationMetrics({ ...urlMetrics, delivered: 0, stopReason: 'no_cards' });
+      return {
+        success: false,
+        core_exhausted: true,
+        error:
+          language === 'en'
+            ? 'No new cards: everything in this link was already in the deck or could not be read. No generation has been used.'
+            : 'No han salido tarjetas nuevas: todo lo de este enlace ya estaba en el mazo o no se pudo leer. No se ha gastado ninguna generación.',
+      };
+    }
+
+    logGenerationMetrics({ ...urlMetrics, delivered: processedCards.length, stopReason: 'completed' });
+
+    // Registrar uso en api_limits tras generación exitosa (solo si se entregan tarjetas)
     if (apiCheck) {
       await recordApiUsage(apiCheck.userId, apiCheck.deviceId);
     }
