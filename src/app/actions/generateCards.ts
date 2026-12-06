@@ -2184,6 +2184,32 @@ ${languageDirective}`;
       coreExhausted = true;
     }
 
+    const temaMetrics = {
+      source: 'tema',
+      docente: isDocenteMode,
+      exhaustive: false,
+      format: cardFormat,
+      requested: targetCount,
+      candidates: candidateCards.length,
+      duplicatesRemoved: duplicateCount,
+      existingInDeck: existingCards.length,
+      elapsedMs: clock.elapsedMs(),
+      ...metrics,
+    };
+
+    // Nunca se cobra una generación que no entrega tarjetas
+    if (processedCards.length === 0) {
+      logGenerationMetrics({ ...temaMetrics, delivered: 0, stopReason: 'no_cards' });
+      return {
+        success: false,
+        core_exhausted: true,
+        error:
+          'Todas las tarjetas nuevas ya estaban en el mazo. Prueba con un tema más concreto. No se ha gastado ninguna generación.',
+      };
+    }
+
+    logGenerationMetrics({ ...temaMetrics, delivered: processedCards.length, stopReason: 'completed' });
+
     // Registrar uso en api_limits tras generación exitosa (nunca se regalan créditos)
     if (apiCheck) {
       await recordApiUsage(apiCheck.userId, apiCheck.deviceId);
