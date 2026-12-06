@@ -2648,7 +2648,7 @@ export async function generateCardsFromDocumentAction(
       normalizedMime === 'audio/wav' ||
       Boolean(fileName && /\.(mp3|wav|ogg|m4a|aac|flac|mp4|mov|webm)$/i.test(fileName));
 
-    if (isAudioOrVideo && apiCheck.tier !== 'pro' && apiCheck.tier !== 'vip') {
+    if (isAudioOrVideo && apiCheck.tier !== 'pro' && apiCheck.tier !== 'vip' && apiCheck.tier !== 'admin') {
       return {
         success: false,
         error:
@@ -4888,7 +4888,7 @@ export async function generateCardsFromUrlAction(
     const canonicalYouTubeUrl = youtubeVideoId ? `https://www.youtube.com/watch?v=${youtubeVideoId}` : '';
 
     // Gatekeeper PRO: Validación estricta de suscripción para extracción de Vídeos de YouTube
-    if (isYouTube && apiCheck.tier !== 'pro' && apiCheck.tier !== 'vip') {
+    if (isYouTube && apiCheck.tier !== 'pro' && apiCheck.tier !== 'vip' && apiCheck.tier !== 'admin') {
       return {
         success: false,
         error:
