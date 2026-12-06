@@ -1269,7 +1269,7 @@ function processGeneratedCards(
  * Detecta si una tarjeta es Verdadero/Falso y si su respuesta es "Falso".
  */
 function getTrueFalseKind(card: GeneratedCard): 'true' | 'false' | null {
-  const m = (card.back || '').trim().match(/^\s*(?:\*{1,2})?\s*(Verdadero|Falso)/i);
+  const m = (card.back || '').trim().match(/^\s*(?:\*{1,2})?\s*(Verdadero|Falso)(?![A-Za-zÁÉÍÓÚáéíóúñÑ])/i);
   if (m) return m[1].toLowerCase() === 'falso' ? 'false' : 'true';
   return null;
 }
@@ -1383,7 +1383,7 @@ Explicación: ${explicacion}`,
 // Se comprueba palabra a palabra (sin expresiones regulares avanzadas, que el compilador puede alterar).
 const TRUE_FALSE_GIVEAWAY_WORDS = new Set([
   'no', 'ni', 'nunca', 'jamas', 'siempre', 'solo', 'solamente', 'unicamente', 'exclusivamente',
-  'todos', 'todas', 'ninguno', 'ninguna', 'ningun', 'nadie', 'nada', 'perfectamente', 'totalmente',
+  'unico', 'unica', 'unicos', 'unicas', 'todos', 'todas', 'ninguno', 'ninguna', 'ningun', 'nadie', 'nada', 'perfectamente', 'totalmente',
   'completamente', 'absolutamente', 'not', 'never', 'always', 'only', 'none', 'nobody', 'perfectly',
   'completely', 'entirely',
 ]);
