@@ -1,6 +1,6 @@
 'use server';
 
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, MediaResolution, Type } from '@google/genai';
 import {
   parseDocxIntoVirtualPages,
   type VirtualDocxPage,
@@ -1130,10 +1130,12 @@ function processGeneratedCards(
       cleanedOpts = rawOpts;
 
       // Obtener el enunciado limpio de la pregunta sanitizado sin referencias editoriales
-      const sanitizedQ = sanitizeCardFrontText(card.question || front);
-      const qText = sanitizedQ
-        .replace(/(?:^|\r?\n|\s+)(?:\(?a\s*[\)\.\-\]\:]|\ba\))\s+[\s\S]*$/i, '')
-        .trim();
+      // Si el campo "question" solo trae las opciones, se usa el enunciado de "front"
+      const stripOptionsTail = (text: string) =>
+        sanitizeCardFrontText(text)
+          .replace(/(?:^|\r?\n|\s+)(?:\(?a\s*[\)\.\-\]\:]|\ba\))\s+[\s\S]*$/i, '')
+          .trim();
+      const qText = stripOptionsTail(card.question || '') || stripOptionsTail(front);
 
       const formattedOpts = rawOpts.map((opt, i) => `${letters[i]}) ${opt}`).join('\n');
       front = `${qText}\n\n${formattedOpts}`;
@@ -1197,6 +1199,10 @@ function processGeneratedCards(
 
     // Si la correcta no se puede identificar con certeza (antes se daba por buena la opción a), se descarta la tarjeta
     if (!hasIdentifiableCorrectOption(cleaned)) {
+      return null;
+    }
+    // Una pregunta tipo test sin enunciado (solo opciones) no sirve: se descarta
+    if (isMultipleChoice && (!cleaned.front.trim() || /^\s*\(?a\s*[).]/i.test(cleaned.front))) {
       return null;
     }
     return randomizeMultipleChoiceCard(cleaned);
@@ -2648,7 +2654,7 @@ export async function generateCardsFromDocumentAction(
       normalizedMime === 'audio/wav' ||
       Boolean(fileName && /\.(mp3|wav|ogg|m4a|aac|flac|mp4|mov|webm)$/i.test(fileName));
 
-    if (isAudioOrVideo && apiCheck.tier !== 'pro' && apiCheck.tier !== 'vip') {
+    if (isAudioOrVideo && apiCheck.tier !== 'pro' && apiCheck.tier !== 'vip' && apiCheck.tier !== 'admin') {
       return {
         success: false,
         error:
@@ -4808,6 +4814,188 @@ function extractYouTubeVideoId(url: string): string | null {
 }
 
 /**
+ * Duración en segundos de un vídeo de YouTube leída de su página pública. null si no se puede leer.
+ */
+async function fetchYouTubeDurationSeconds(videoId: string): Promise<number | null> {
+  try {
+    const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+        // Evita la página de consentimiento de cookies que YouTube muestra a servidores en Europa
+        Cookie: 'SOCS=CAI; CONSENT=YES+cb',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const match =
+      html.match(/"lengthSeconds":"(\d+)"/) || html.match(/itemprop="duration" content="PT(\d+)M(\d+)S"/);
+    if (!match) return null;
+    const seconds = match.length === 3 ? Number(match[1]) * 60 + Number(match[2]) : Number(match[1]);
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Respaldo: pregunta la duración a la IA viendo el vídeo a muy baja frecuencia de fotogramas (barato).
+ */
+async function askGeminiYouTubeDurationSeconds(ai: GoogleGenAI, videoUrl: string): Promise<number | null> {
+  try {
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: [
+            { fileData: { fileUri: videoUrl }, videoMetadata: { fps: 0.05 } },
+            { text: '¿Cuánto dura este vídeo en total? Responde SOLO con la duración en formato HH:MM:SS, sin más texto.' },
+          ],
+          config: {
+            maxOutputTokens: 20,
+            temperature: 0,
+            mediaResolution: MediaResolution.MEDIA_RESOLUTION_LOW,
+            abortSignal: signal,
+          },
+        }),
+      30_000
+    );
+    const match = (response.text || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (!match) return null;
+    const seconds = match[3]
+      ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
+      : Number(match[1]) * 60 + Number(match[2]);
+    return seconds > 0 && seconds < 4 * 3600 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
+
+const YOUTUBE_CLIP_SECONDS = 120;
+const YOUTUBE_MAX_CLIPS = 30; // hasta 60 minutos de vídeo
+const YOUTUBE_CLIP_CONCURRENCY = 4;
+
+function formatClock(totalSeconds: number): string {
+  const m = Math.floor(totalSeconds / 60);
+  const s = Math.floor(totalSeconds % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/**
+ * Apuntes exhaustivos de un único tramo del vídeo (recorte con startOffset/endOffset).
+ */
+async function buildYouTubeClipNotes(
+  ai: GoogleGenAI,
+  videoUrl: string,
+  clip: { start: number; end: number },
+  focusInstruction: string,
+  language: string
+): Promise<string> {
+  const languageName = language === 'en' ? 'inglés' : 'español';
+  const response = await runWithTimeout(
+    (signal) =>
+      ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: [
+          {
+            fileData: { fileUri: videoUrl },
+            videoMetadata: { startOffset: `${clip.start}s`, endOffset: `${clip.end}s` },
+          },
+          {
+            text: `Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
+Estás viendo SOLO el tramo ${formatClock(clip.start)}–${formatClock(clip.end)} del vídeo. Escribe apuntes EXHAUSTIVOS de este tramo, en orden, con marcas de tiempo. En una clase, 2 minutos suelen contener entre 8 y 15 datos evaluables distintos: anota cada uno en su propia línea.
+- Anota TODO lo evaluable: definiciones, cada paso de cada proceso en orden, nombres de moléculas, enzimas o elementos, cifras y unidades, causas y consecuencias, comparaciones, ejemplos y excepciones.
+- Incluye lo que se dice y lo que aparece escrito o dibujado en pantalla (diapositivas, esquemas, fórmulas, tablas, rótulos).
+- No resumas ni generalices. No añadas información que no esté en el vídeo.
+${focusInstruction ? `- Céntrate en lo relacionado con: "${focusInstruction}".
+` : ''}Si este tramo no existe en el vídeo o no tiene contenido educativo, responde exactamente SIN_CONTENIDO y nada más.
+Escribe en ${languageName}. Devuelve solo los apuntes, en texto plano.`,
+          },
+        ],
+        config: { maxOutputTokens: 8192, temperature: 0.2, abortSignal: signal },
+      }),
+    60_000
+  );
+  const text = (response.text || '').trim();
+  return text.startsWith('SIN_CONTENIDO') ? '' : text;
+}
+
+/**
+ * PASO 1 de la generación desde YouTube: apuntes exhaustivos del vídeo.
+ * Si se conoce la duración, el vídeo se trocea en tramos de 2 minutos que se analizan por separado
+ * (el modelo resume demasiado cuando ve un vídeo largo entero). Si no, se pide en una sola pasada.
+ */
+async function buildYouTubeVideoNotes(
+  ai: GoogleGenAI,
+  videoUrl: string,
+  durationSeconds: number | null,
+  focusInstruction: string,
+  language: string
+): Promise<string> {
+  const languageName = language === 'en' ? 'inglés' : 'español';
+  const baseRules = `- Anota TODO lo evaluable: definiciones, cada paso de cada proceso en orden, nombres de moléculas, enzimas o elementos, cifras y unidades, causas y consecuencias, comparaciones, ejemplos y excepciones.
+- Incluye lo que se dice y lo que aparece escrito o dibujado en pantalla (diapositivas, esquemas, fórmulas, tablas, rótulos).
+- No resumas ni generalices. No añadas información que no esté en el vídeo.
+${focusInstruction ? `- Céntrate en lo relacionado con: "${focusInstruction}".\n` : ''}Escribe en ${languageName}. Devuelve solo los apuntes, en texto plano.`;
+
+  const callNotes = async (prompt: string, videoMetadata?: { startOffset: string; endOffset: string }) => {
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: [
+            { fileData: { fileUri: videoUrl }, ...(videoMetadata ? { videoMetadata } : {}) },
+            { text: prompt },
+          ],
+          config: { maxOutputTokens: 8192, temperature: 0.2, abortSignal: signal },
+        }),
+      90_000
+    );
+    return (response.text || '').trim();
+  };
+
+  if (!durationSeconds || durationSeconds <= YOUTUBE_CLIP_SECONDS + 60) {
+    return callNotes(`Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
+Escribe unos APUNTES EXHAUSTIVOS del vídeo completo, desde el primer hasta el último minuto, organizados por tramos de 1 a 2 minutos con su marca de tiempo (por ejemplo "[07:30]").
+${baseRules}`);
+  }
+
+  const clips: Array<{ start: number; end: number }> = [];
+  for (let start = 0; start < durationSeconds && clips.length < YOUTUBE_MAX_CLIPS; start += YOUTUBE_CLIP_SECONDS) {
+    clips.push({ start, end: Math.min(durationSeconds, start + YOUTUBE_CLIP_SECONDS) });
+  }
+
+  const results: string[] = new Array(clips.length).fill('');
+  for (let i = 0; i < clips.length; i += YOUTUBE_CLIP_CONCURRENCY) {
+    const wave = clips.slice(i, i + YOUTUBE_CLIP_CONCURRENCY);
+    const settled = await Promise.allSettled(
+      wave.map((clip) =>
+        callNotes(
+          `Eres un estudiante modélico tomando apuntes de una clase en vídeo para preparar un examen.
+Estás viendo SOLO el tramo ${formatClock(clip.start)}–${formatClock(clip.end)} del vídeo. Escribe apuntes EXHAUSTIVOS de este tramo, en orden, con marcas de tiempo. En una clase, 2 minutos suelen contener entre 8 y 15 datos evaluables distintos: anota cada uno en su propia línea. Si este tramo no existe en el vídeo o no tiene contenido educativo, responde exactamente SIN_CONTENIDO y nada más.
+${baseRules}`,
+          { startOffset: `${clip.start}s`, endOffset: `${clip.end}s` }
+        )
+      )
+    );
+    settled.forEach((r, j) => {
+      const clip = wave[j];
+      if (r.status === 'fulfilled' && r.value && !r.value.startsWith('SIN_CONTENIDO')) {
+        results[i + j] = `### Tramo ${formatClock(clip.start)}–${formatClock(clip.end)}\n${r.value}`;
+      } else if (r.status === 'rejected') {
+        console.warn(`[URL/YouTube] Falló el tramo ${formatClock(clip.start)}:`, r.reason);
+      }
+    });
+  }
+
+  const okClips = results.filter(Boolean).length;
+  console.log(`[URL/YouTube] Tramos analizados: ${okClips}/${clips.length} (duración ${formatClock(durationSeconds)})`);
+  return results.filter(Boolean).join('\n\n');
+}
+
+/**
  * Server Action para procesar URLs de YouTube y artículos web en entornos Serverless (Vercel).
  * Para YouTube: Utiliza la integración nativa directa de Gemini con URLs de YouTube
  * (procesamiento directo en la nube de Google, evitando por completo los bloqueos IP 429/403 de Vercel)
@@ -4888,7 +5076,7 @@ export async function generateCardsFromUrlAction(
     const canonicalYouTubeUrl = youtubeVideoId ? `https://www.youtube.com/watch?v=${youtubeVideoId}` : '';
 
     // Gatekeeper PRO: Validación estricta de suscripción para extracción de Vídeos de YouTube
-    if (isYouTube && apiCheck.tier !== 'pro' && apiCheck.tier !== 'vip') {
+    if (isYouTube && apiCheck.tier !== 'pro' && apiCheck.tier !== 'vip' && apiCheck.tier !== 'admin') {
       return {
         success: false,
         error:
@@ -4926,9 +5114,20 @@ REGLA ESTRICTA: Debes ignorar el resto del contenido y extraer la información E
         ? `Debes analizar el contenido dando PRIORIDAD ABSOLUTA a la sección solicitada ("${focusInstruction}"). ${targetCountDirective} Extrae la información EXCLUSIVAMENTE de esa parte.`
         : `Debes analizar el contenido completo. ${targetCountDirective} Cubre los conceptos clave de forma equitativa desde el principio hasta el final del contenido.`);
 
+    // Los vídeos largos tienden a resumirse en pocos conceptos: se obliga a recorrerlos por tramos.
+    const videoCoverageDirective = isYouTube
+      ? `
+COBERTURA OBLIGATORIA DEL VÍDEO COMPLETO:
+- Recorre el vídeo ENTERO, del primer al último minuto, por tramos de unos 2 minutos. No te quedes con un resumen general: en cada tramo anota en "conceptos_identificados" TODOS los hechos evaluables (definiciones, pasos de cada proceso, nombres de enzimas o elementos, cifras, causas y consecuencias, ejemplos y excepciones), empezando cada uno con su minuto aproximado, por ejemplo "[07:30] ...".
+- Usa tanto lo que se dice como lo que aparece en pantalla (diapositivas, esquemas, fórmulas, tablas y rótulos).
+- Un proceso con varios pasos da para varias tarjetas: una por paso, enzima o dato relevante, no una sola tarjeta global.
+- Un vídeo de clase de más de 10 minutos casi siempre contiene material para el objetivo de ${targetCount} tarjetas: solo devuelve menos si de verdad has evaluado ya cada hecho de cada tramo.
+`
+      : '';
+
     const promptText = `Eres un pedagogo experto en diseño pedagógico y repetición espaciada (algoritmo FSRS).
 ${coverageText} Fuente: ${sourceLabel} ("${sourceRef}").
-
+${videoCoverageDirective}
 ${RIGOR_WARNING_DIRECTIVE}
 
 ${focusRuleSection ? `${focusRuleSection}\n\n` : ''}${getGlobalRules(cardFormat, targetCount, existingCards.length, pedagogicalMode, docenteFormat, targetAudience, false, isPracticalMode)}
@@ -4949,9 +5148,226 @@ ${buildLanguageDirective(language)}`;
     // 1. Primaria: Integración nativa de Gemini con fileUri de YouTube (100% inmune a bloqueos IP de Vercel)
     // 2. Secundaria (Fallback): Extracción de subtítulos vía youtube-transcript
     // =========================================================================
+    let videoSegment: { durationSeconds: number; nextStart: number | null } | null = null;
     if (isYouTube) {
       let nativeError: unknown = null;
-      try {
+
+      // PASO 1 (dos pasos): la IA escribe apuntes detallados del vídeo tramo a tramo.
+      // En una sola pasada el modelo resume el vídeo en pocas ideas; con apuntes previos
+      // las tarjetas se generan desde texto, como un documento, y cubren todo el vídeo.
+      let videoNotes = '';
+      const durationSeconds =
+        (youtubeVideoId ? await fetchYouTubeDurationSeconds(youtubeVideoId) : null) ??
+        (await askGeminiYouTubeDurationSeconds(ai, canonicalYouTubeUrl));
+
+      // VÍDEOS DE MÁS DE 4 MINUTOS: se recorren como las páginas de un PDF.
+      // Tramos de 2 minutos en orden; de cada tramo, apuntes y todas las tarjetas que dé.
+      // Se para al llegar al objetivo del lote (o por tiempo) y el siguiente clic sigue donde se quedó.
+      if (durationSeconds && durationSeconds > YOUTUBE_CLIP_SECONDS * 2) {
+        const startSec = Math.min(
+          Math.max(0, Math.floor(input.videoStartSeconds ?? 0)),
+          Math.max(0, durationSeconds - 1)
+        );
+        const segmentClips: Array<{ start: number; end: number }> = [];
+        for (let st = startSec; st < durationSeconds; st += YOUTUBE_CLIP_SECONDS) {
+          segmentClips.push({ start: st, end: Math.min(durationSeconds, st + YOUTUBE_CLIP_SECONDS) });
+        }
+
+        const segmentCards: GeneratedCard[] = [];
+        let processedEnd = startSec;
+        for (let w = 0; w < segmentClips.length; w += YOUTUBE_CLIP_CONCURRENCY) {
+          if (segmentCards.length >= targetCount) break;
+          if (Date.now() - urlStartedAt > 110_000) {
+            console.log('[URL/YouTube] Se para el lote por tiempo; el siguiente clic sigue donde se quedó.');
+            break;
+          }
+          const wave = segmentClips.slice(w, w + YOUTUBE_CLIP_CONCURRENCY);
+          const waveResults = await Promise.allSettled(
+            wave.map(async (clip) => {
+              const clipNotes = await buildYouTubeClipNotes(ai, canonicalYouTubeUrl, clip, focusInstruction, language);
+              if (!clipNotes || clipNotes.length < 80) return [] as GeneratedCard[];
+              const clipResponse = await runWithTimeout(
+                (signal) =>
+                  ai.models.generateContent({
+                    model: GEMINI_MODEL,
+                    contents: [
+                      {
+                        text: `${promptText}
+
+TRAMO ${formatClock(clip.start)}–${formatClock(clip.end)} DEL VÍDEO: genera TODAS las tarjetas que den estos apuntes (normalmente entre 3 y 8), una por cada dato evaluable distinto, sin repetir lo que ya está en el historial. Este objetivo por tramo sustituye al objetivo total indicado arriba. No hagas preguntas de fuera de este tramo.
+
+APUNTES DETALLADOS DE ESTE TRAMO DEL VÍDEO DE YOUTUBE (tu única fuente):
+=========================================
+${clipNotes}
+=========================================`,
+                      },
+                    ],
+                    config: {
+                      ...getGeminiConfig(
+                        cardFormat,
+                        8,
+                        existingCards.length,
+                        coreExhaustedPrevious,
+                        existingTopicsList,
+                        false,
+                        pedagogicalMode,
+                        docenteFormat,
+                        targetAudience,
+                        isPracticalMode
+                      ),
+                      abortSignal: signal,
+                    },
+                  }),
+                60_000
+              );
+              return parseGeminiBatchResponse(clipResponse.text, true).cards;
+            })
+          );
+          let waveFailed = false;
+          waveResults.forEach((r, j) => {
+            if (r.status === 'fulfilled') {
+              segmentCards.push(...r.value);
+            } else {
+              waveFailed = true;
+              console.warn(`[URL/YouTube] Falló el tramo ${formatClock(wave[j].start)}:`, r.reason);
+            }
+          });
+          // Si falla un tramo, no se da por visto: el lote se cierra justo antes de él
+          if (waveFailed) {
+            const firstFailed = waveResults.findIndex((r) => r.status !== 'fulfilled');
+            processedEnd = firstFailed > 0 ? wave[firstFailed - 1].end : wave[0].start;
+            break;
+          }
+          processedEnd = wave[wave.length - 1].end;
+        }
+
+        const nextStart = processedEnd < durationSeconds - 5 ? processedEnd : null;
+        videoSegment = { durationSeconds, nextStart };
+        console.log(
+          `[URL/YouTube] Lote por tramos: ${formatClock(startSec)}–${formatClock(processedEnd)} de ${formatClock(durationSeconds)}, ${segmentCards.length} tarjetas candidatas`
+        );
+        if (segmentCards.length > 0) {
+          responseText = JSON.stringify({
+            conceptos_identificados: [],
+            core_exhausted: nextStart === null,
+            cards: segmentCards.map((card, idx) => ({ ...card, generation_index: idx + 1 })),
+          });
+        } else if (nextStart !== null && processedEnd > startSec) {
+          return {
+            success: false,
+            error:
+              language === 'en'
+                ? `No new cards in minutes ${formatClock(startSec)}–${formatClock(processedEnd)}. Press generate again to continue with the rest of the video. No generation has been used.`
+                : `No han salido tarjetas nuevas entre los minutos ${formatClock(startSec)} y ${formatClock(processedEnd)}. Vuelve a generar para seguir con el resto del vídeo. No se ha gastado ninguna generación.`,
+            nextVideoStartSeconds: nextStart,
+            videoDurationSeconds: durationSeconds,
+          };
+        }
+        if (!responseText) {
+          return {
+            success: false,
+            error:
+              language === 'en'
+                ? 'The AI could not read this part of the video. Please try again in a moment. No generation has been used.'
+                : 'La IA no pudo leer esta parte del vídeo. Vuelve a intentarlo en un momento. No se ha gastado ninguna generación.',
+            nextVideoStartSeconds: startSec,
+            videoDurationSeconds: durationSeconds,
+          };
+        }
+      }
+
+      if (!videoSegment) try {
+        const notesStartedAt = Date.now();
+        videoNotes = await buildYouTubeVideoNotes(ai, canonicalYouTubeUrl, durationSeconds, focusInstruction, language);
+        console.log(
+          `[URL/YouTube] Apuntes del vídeo: ${videoNotes.length} caracteres en ${Date.now() - notesStartedAt} ms (duración leída: ${durationSeconds ?? 'desconocida'} s)`
+        );
+      } catch (notesErr: unknown) {
+        console.warn('Advertencia: no se pudieron generar los apuntes del vídeo, se usa una sola pasada:', notesErr);
+      }
+
+      // PASO 2: tarjetas a partir de los apuntes, por bloques de tramos.
+      // Con todos los apuntes en una sola llamada el modelo devuelve muy pocas tarjetas,
+      // así que se reparte el objetivo entre bloques consecutivos (como las páginas de un PDF).
+      if (!videoSegment && videoNotes.length >= 500) {
+        try {
+          const sections = videoNotes.split(/\n\n(?=### Tramo )/).filter((x) => x.trim());
+          const groupCount = Math.max(1, Math.min(sections.length, Math.ceil(requestCount / 5)));
+          const perGroup = Math.ceil(sections.length / groupCount);
+          const groups: string[] = [];
+          for (let g = 0; g < sections.length; g += perGroup) {
+            groups.push(sections.slice(g, g + perGroup).join('\n\n'));
+          }
+          const cardsPerGroup = Math.max(3, Math.ceil(requestCount / groups.length) + 2);
+
+          const groupResults = await Promise.allSettled(
+            groups.map((groupNotes, gi) =>
+              ai.models.generateContent({
+                model: GEMINI_MODEL,
+                contents: [
+                  {
+                    text: `${promptText}
+
+BLOQUE ${gi + 1} DE ${groups.length} DEL VÍDEO: genera entre ${Math.max(2, cardsPerGroup - 3)} y ${cardsPerGroup} tarjetas SOLO con los apuntes de este bloque, repartidas por todos sus tramos (este objetivo por bloque sustituye al objetivo total indicado arriba). No hagas preguntas de otros bloques.${existingCards.length > 0 ? ' Este es un lote de continuación: elige SOLO datos de este bloque que todavía no tengan tarjeta en el historial; prefiere detalles concretos (cifras, nombres, pasos intermedios, excepciones) a ideas generales ya preguntadas.' : ''}
+
+APUNTES DETALLADOS DE ESTE BLOQUE DEL VÍDEO DE YOUTUBE (tu única fuente):
+=========================================
+${groupNotes}
+=========================================`,
+                  },
+                ],
+                config: getGeminiConfig(
+                  cardFormat,
+                  cardsPerGroup,
+                  existingCards.length,
+                  coreExhaustedPrevious,
+                  existingTopicsList,
+                  false,
+                  pedagogicalMode,
+                  docenteFormat,
+                  targetAudience,
+                  isPracticalMode
+                ),
+              })
+            )
+          );
+
+          const mergedCards: GeneratedCard[] = [];
+          const mergedConcepts: string[] = [];
+          let allExhausted = true;
+          groupResults.forEach((r, gi) => {
+            if (r.status !== 'fulfilled') {
+              console.warn(`[URL/YouTube] Falló el bloque ${gi + 1} de tarjetas:`, r.reason);
+              allExhausted = false;
+              return;
+            }
+            try {
+              const parsedGroup = parseGeminiBatchResponse(r.value.text, true);
+              mergedCards.push(...parsedGroup.cards);
+              if (parsedGroup.conceptosIdentificados) mergedConcepts.push(...parsedGroup.conceptosIdentificados);
+              if (!parsedGroup.coreExhausted) allExhausted = false;
+            } catch (groupParseErr) {
+              console.warn(`[URL/YouTube] Bloque ${gi + 1} con respuesta no válida:`, groupParseErr);
+              allExhausted = false;
+            }
+          });
+          console.log(
+            `[URL/YouTube] Tarjetas desde apuntes: ${mergedCards.length} en ${groups.length} bloques (${cardsPerGroup} pedidas por bloque)`
+          );
+
+          if (mergedCards.length > 0) {
+            responseText = JSON.stringify({
+              conceptos_identificados: mergedConcepts,
+              core_exhausted: allExhausted,
+              cards: mergedCards.map((card, idx) => ({ ...card, generation_index: idx + 1 })),
+            });
+          }
+        } catch (notesCardsErr: unknown) {
+          console.warn('Advertencia al generar tarjetas desde los apuntes del vídeo, se usa una sola pasada:', notesCardsErr);
+        }
+      }
+
+      if (!responseText && !videoSegment) try {
         const nativeResponse = await ai.models.generateContent({
           model: GEMINI_MODEL,
           contents: [
@@ -5165,12 +5581,14 @@ ${buildLanguageDirective(language)}`;
     // =========================================================================
     // BARRERA DETERMINISTA SEMÁNTICA Y LÉXICA (Gatekeeper Anti-Duplicados)
     // =========================================================================
+    // En vídeos por tramos se entregan todas las tarjetas de los tramos vistos (no se recorta ninguna)
+    const urlSliceCount = videoSegment ? Math.max(targetCount, parsedCards.length) : targetCount;
     const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
       candidateCards: parsedCards,
       existingCards,
       apiKey,
       similarityThreshold: 0.88,
-      targetCount,
+      targetCount: urlSliceCount,
     });
 
     if (duplicateCount > 0) {
@@ -5179,14 +5597,17 @@ ${buildLanguageDirective(language)}`;
       );
     }
 
-    if (uniqueCards.length < targetCount) {
+    if (videoSegment) {
+      // En vídeos por tramos, el material solo se agota al llegar al final del vídeo
+      coreExhausted = videoSegment.nextStart === null;
+    } else if (uniqueCards.length < targetCount) {
       coreExhausted = true;
     }
 
     const processedCards = await finalizeGeneratedCards(
       processGeneratedCards(
         uniqueCards,
-        targetCount,
+        urlSliceCount,
         cardFormat,
         isDocenteModeUrl,
         isDocenteModeUrl
@@ -5230,6 +5651,12 @@ ${buildLanguageDirective(language)}`;
       success: true,
       core_exhausted: coreExhausted,
       cards: processedCards,
+      ...(videoSegment
+        ? {
+            nextVideoStartSeconds: videoSegment.nextStart,
+            videoDurationSeconds: videoSegment.durationSeconds,
+          }
+        : {}),
     };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Error desconocido al procesar el enlace';
