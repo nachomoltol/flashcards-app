@@ -984,8 +984,8 @@ export default function DeckDetailPage({ params }: DeckPageProps) {
               <HandwrittenNotesUploader
                 deckId={id}
                 onSuccess={() => {
-                  // HandwrittenNotesUploader ya refrescó las tarjetas y sincronizó contadores del mazo
-                  setIsAiModalOpen(false);
+                  // HandwrittenNotesUploader ya refrescó las tarjetas y sincronizó contadores del mazo.
+                  // El modal sigue abierto para mostrar «Seguir desde la foto X» o «Finalizar».
                 }}
                 onCancel={() => setIsAiModalOpen(false)}
               />

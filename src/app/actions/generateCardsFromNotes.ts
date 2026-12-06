@@ -476,14 +476,14 @@ export async function generateCardsFromNotesAction(
 
     const ai = new GoogleGenAI({ apiKey });
 
-    // 3. Ordenar secuencialmente las imágenes y construir inlineData
+    // 3. Ordenar secuencialmente las imágenes. Se recorren foto a foto, como las páginas de un PDF:
+    // de cada foto salen todas las tarjetas posibles y el lote se para hacia el objetivo pedido.
+    const startedAt = Date.now();
     const sortedImages = [...images].sort((a, b) => a.order - b.order);
-    const inlineImageParts = sortedImages.map((img) => ({
-      inlineData: {
-        data: img.base64Data,
-        mimeType: img.mimeType,
-      },
-    }));
+    const photoStart = Math.min(
+      Math.max(0, Math.floor(input.photoStartIndex ?? 0)),
+      sortedImages.length - 1
+    );
 
     const effectiveInstruction = (customPrompt || focusInstruction || '').trim();
 
@@ -494,7 +494,7 @@ export async function generateCardsFromNotesAction(
 
     // 4. Prompt pedagógico especializado para OCR de caligrafía
     const systemPromptText = `ERES UN PROFESOR UNIVERSITARIO Y ANALISTA CALIGRÁFICO MULTIMODAL ESPECIALIZADO EN EXTRACCIÓN DIDÁCTICA DE APUNTES MANUSCRITOS.
-Has recibido ${sortedImages.length} foto(s) consecutiva(s) de apuntes manuscritos (cuadernos, esquemas conceptuales, pizarras o fichas de estudio).
+Has recibido UNA foto de apuntes manuscritos (cuaderno, esquema conceptual, pizarra o ficha de estudio): __PHOTO_LABEL__.
 
 TUS REGLAS DE ORO:
 1. TRANSCRIPCIÓN Y OCR CALIGRÁFICO ROBUSTO:
@@ -505,7 +505,7 @@ TUS REGLAS DE ORO:
 
 2. ATOMICIDAD DIDÁCTICA Y PRECISIÓN FACTUAL:
    - Extrae los principios esenciales, definiciones, clasificaciones, reglas mnemotécnicas, fechas y fórmulas.
-   - Genera exactamente ${cardCount} tarjetas de estudio de alta calidad pedagógica.
+   - Genera TODAS las tarjetas que dé esta foto (normalmente entre 3 y 10), una por cada dato evaluable distinto, de alta calidad pedagógica. No inventes contenido que no esté en la foto.
    - Cada tarjeta debe ser autocontenida y evaluar un concepto concreto.
 
 3. REGLAS DE FORMATO SOLICITADO ("${cardFormat}"):
@@ -521,42 +521,77 @@ ${effectiveInstruction ? `INSTRUCCIÓN ESPECÍFICA DEL ESTUDIANTE:\n"${effective
 
 IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
 
-    const contents = [
-      ...inlineImageParts,
-      { text: systemPromptText },
-    ];
+    // 5. Inferencia con Gemini 3.1 Flash-Lite, una llamada por foto (hasta 4 a la vez)
+    const PHOTO_CONCURRENCY = 4;
+    const processPhoto = async (index: number): Promise<GeneratedCard[]> => {
+      const img = sortedImages[index];
+      const response = await ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: [
+          { inlineData: { data: img.base64Data, mimeType: img.mimeType } },
+          {
+            text: systemPromptText.replace(
+              '__PHOTO_LABEL__',
+              `foto ${index + 1} de ${sortedImages.length}`
+            ),
+          },
+        ],
+        config: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: flashcardSchema,
+        },
+      });
+      const responseText = response.text?.trim() || '';
+      if (!responseText) {
+        throw new Error('Gemini no retornó contenido en la respuesta.');
+      }
+      const parsedPhoto = JSON.parse(responseText) as { cards?: GeneratedCard[] };
+      return parsedPhoto.cards || [];
+    };
 
-    // 5. Inferencia con Gemini 3.1 Flash-Lite
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents,
-      config: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-        responseSchema: flashcardSchema,
-      },
-    });
-
-    const responseText = response.text?.trim() || '';
-    if (!responseText) {
-      throw new Error('Gemini no retornó contenido en la respuesta.');
+    const candidateCards: GeneratedCard[] = [];
+    let processedUntil = photoStart; // primera foto aún no vista
+    for (let w = photoStart; w < sortedImages.length; w += PHOTO_CONCURRENCY) {
+      if (candidateCards.length >= cardCount) break;
+      if (Date.now() - startedAt > 110_000) {
+        console.log('[Fotos] Se para el lote por tiempo; el siguiente clic sigue donde se quedó.');
+        break;
+      }
+      const waveIdx: number[] = [];
+      for (let k = w; k < Math.min(sortedImages.length, w + PHOTO_CONCURRENCY); k++) waveIdx.push(k);
+      const results = await Promise.allSettled(waveIdx.map((k) => processPhoto(k)));
+      const firstFailed = results.findIndex((r) => r.status !== 'fulfilled');
+      results.forEach((r, j) => {
+        if (firstFailed !== -1 && j >= firstFailed) return; // lo que va tras un fallo se repite en el siguiente lote
+        if (r.status === 'fulfilled') candidateCards.push(...r.value);
+      });
+      if (firstFailed !== -1) {
+        console.warn(`[Fotos] Falló la foto ${waveIdx[firstFailed] + 1}:`, (results[firstFailed] as PromiseRejectedResult).reason);
+        processedUntil = waveIdx[firstFailed];
+        break;
+      }
+      processedUntil = waveIdx[waveIdx.length - 1] + 1;
     }
+    const nextPhotoIndex = processedUntil < sortedImages.length ? processedUntil : null;
+    const photoProgress = { nextPhotoIndex, totalPhotos: sortedImages.length };
 
-    let parsed: { conceptos_identificados?: string[]; core_exhausted?: boolean; cards?: GeneratedCard[] };
-    try {
-      parsed = JSON.parse(responseText);
-    } catch (parseErr) {
-      console.warn('Error al parsear JSON retornado por Gemini:', parseErr, responseText);
-      throw new Error('La respuesta de la IA no cumplió el esquema JSON requerido.');
-    }
-
-    const candidateCards: GeneratedCard[] = parsed.cards || [];
     if (candidateCards.length === 0) {
       return {
         success: false,
-        error: 'No se pudieron extraer conceptos legibles de las fotos proporcionadas. Asegúrate de que las fotos tengan buena iluminación y enfoque.',
+        error:
+          nextPhotoIndex !== null && processedUntil > photoStart
+            ? `No han salido tarjetas de las fotos ${photoStart + 1} a ${processedUntil}. Vuelve a generar para seguir con el resto. No se ha gastado ninguna generación.`
+            : processedUntil === photoStart
+              ? 'La IA no pudo leer esta foto. Vuelve a intentarlo en un momento. No se ha gastado ninguna generación.'
+              : 'No se pudieron extraer conceptos legibles de las fotos proporcionadas. Asegúrate de que las fotos tengan buena iluminación y enfoque.',
+        cards: [],
+        ...photoProgress,
       };
     }
+    const isDocentePhotos = isDocenteMode;
+    // Por fotos se entregan todas las tarjetas del lote (salvo en modo docente, que es exacto)
+    const photoSliceCount = isDocentePhotos ? cardCount : Math.max(cardCount, candidateCards.length);
 
     // 6. Deduplicación con tarjetas existentes en el mazo
     const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
@@ -564,10 +599,10 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
       existingCards,
       apiKey,
       similarityThreshold: 0.85,
-      targetCount: cardCount,
+      targetCount: photoSliceCount,
     });
 
-    const processedCards = processGeneratedCards(uniqueCards, cardCount, cardFormat);
+    const processedCards = processGeneratedCards(uniqueCards, photoSliceCount, cardFormat);
 
     const notesMetrics = {
       source: 'fotos',
@@ -586,8 +621,11 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
         success: false,
         core_exhausted: true,
         error:
-          'No han salido tarjetas nuevas: lo que hay en estas fotos ya estaba en el mazo. No se ha gastado ninguna generación.',
+          nextPhotoIndex !== null
+            ? 'No han salido tarjetas nuevas en estas fotos: ya estaban en el mazo. Vuelve a generar para seguir con el resto. No se ha gastado ninguna generación.'
+            : 'No han salido tarjetas nuevas: lo que hay en estas fotos ya estaba en el mazo. No se ha gastado ninguna generación.',
         cards: [],
+        ...photoProgress,
       };
     }
 
@@ -634,12 +672,13 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
       p_is_test_device: isDeviceTest,
     });
 
-    const isExhausted = Boolean(parsed.core_exhausted) || processedCards.length < cardCount;
+    const isExhausted = nextPhotoIndex === null;
 
     return {
       success: true,
       cards: processedCards,
       core_exhausted: isExhausted,
+      ...photoProgress,
     };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Error al procesar notas';

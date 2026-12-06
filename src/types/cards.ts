@@ -35,6 +35,9 @@ export interface GenerateCardsResult {
   /** Vídeos de YouTube por tramos: segundo donde empieza el siguiente lote (null = vídeo terminado). */
   nextVideoStartSeconds?: number | null;
   videoDurationSeconds?: number;
+  /** Fotos de apuntes: foto (desde 0) donde sigue el siguiente lote, o null si se han visto todas */
+  nextPhotoIndex?: number | null;
+  totalPhotos?: number;
 }
 
 export type DocenteFormat =
@@ -63,6 +66,10 @@ export interface MultimodalDocumentInput {
   pageEnd?: number;
   pageRange?: string;
   cursorPage?: number;
+  /** Audio/vídeo subido: segundo desde el que sigue este lote (recorrido por tramos) */
+  mediaStartSeconds?: number;
+  /** Audio/vídeo subido: duración leída en el navegador (segundos) */
+  mediaDurationSeconds?: number;
   language?: string;
   coreExhaustedPrevious?: boolean;
   isExhaustiveMode?: boolean;
@@ -115,6 +122,8 @@ export interface HandwrittenNotesInput {
   pedagogicalMode?: 'academic' | 'didactic';
   docenteFormat?: DocenteFormat;
   targetAudience?: TargetAudience;
+  /** Foto (empezando en 0) desde la que sigue este lote */
+  photoStartIndex?: number;
 }
 
 
