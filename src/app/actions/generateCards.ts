@@ -1393,19 +1393,22 @@ function hasTrueFalseGiveaway(statement: string): boolean {
  */
 async function fixGiveawayFalseStatements(
   cards: GeneratedCard[],
-  opts: { apiKey?: string; clock?: GenerationClock; language?: string }
+  opts: { apiKey?: string; clock?: GenerationClock; language?: string },
+  attempt = 1
 ): Promise<GeneratedCard[]> {
   try {
     if (!opts.apiKey) return cards;
     if (opts.clock && SOFT_TIME_BUDGET_MS - opts.clock.elapsedMs() < TRUE_FALSE_REBALANCE_MIN_REMAINING_MS) {
+      console.log('[V/F] Sin tiempo para reescribir falsas que se delatan.');
       return cards;
     }
     const chosen: number[] = [];
     cards.forEach((c, i) => {
       if (!isTrueFalseCard(c) || getTrueFalseKind(c) !== 'false') return;
-      if (hasTrueFalseGiveaway(c.question || c.front || '')) chosen.push(i);
+      if (hasTrueFalseGiveaway(c.question || c.front || '') || hasTrueFalseGiveaway(c.front || '')) chosen.push(i);
     });
     if (chosen.length === 0) return cards;
+    console.log(`[V/F] Intento ${attempt}: ${chosen.length} falsas se delatan con palabras como "no" o "solo"; se reescriben.`);
 
     const items = chosen.map((cardIdx, id) => ({
       id: id + 1,
@@ -1445,6 +1448,7 @@ ${JSON.stringify(items)}`;
     if (!parsed || !Array.isArray(parsed.items)) return cards;
 
     const result = [...cards];
+    let accepted = 0;
     for (const entry of parsed.items as Array<Record<string, unknown>>) {
       const id = typeof entry?.id === 'number' ? entry.id : Number(entry?.id);
       const item = items.find((it) => it.id === id);
@@ -1453,7 +1457,10 @@ ${JSON.stringify(items)}`;
       const explicacion = typeof entry.explicacion === 'string' ? entry.explicacion.trim() : '';
       if (!falsa || !explicacion) continue;
       // Solo se acepta si de verdad ya no se delata
-      if (hasTrueFalseGiveaway(falsa)) continue;
+      if (hasTrueFalseGiveaway(falsa)) {
+        console.log(`[V/F] Reescritura rechazada (sigue delatándose): ${falsa.slice(0, 120)}`);
+        continue;
+      }
       if (falsa.toLowerCase() === item.afirmacion_falsa.toLowerCase()) continue;
       if (falsa.length < 10 || falsa.length > Math.max(400, item.afirmacion_falsa.length * 2)) continue;
       if (explicacion.length > 600) continue;
@@ -1467,12 +1474,65 @@ ${JSON.stringify(items)}`;
 Explicación: ${explicacion}`,
         ...(original.question ? { question: falsa } : {}),
       };
+      accepted++;
+    }
+    console.log(`[V/F] Intento ${attempt}: reescritas ${accepted} de ${chosen.length}.`);
+    if (accepted < chosen.length && attempt < 2) {
+      return fixGiveawayFalseStatements(result, opts, attempt + 1);
     }
     return result;
   } catch (err) {
     console.warn('[V/F] No se pudieron reescribir las falsas que se delatan (se mantiene el lote):', err);
     return cards;
   }
+}
+
+/**
+ * Modo Docente por bloques: cada bloque pide alguna pregunta de más (colchón). Antes se cortaba con
+ * slice(0, N) y se perdía el final del documento (el último bloque entero). Ahora se quitan las
+ * sobrantes de los bloques que más se han pasado de su cuota, empezando por sus últimas preguntas,
+ * para que todas las partes del documento conserven su parte del examen.
+ */
+function trimDocenteCardsEvenly(
+  cards: GeneratedCard[],
+  cardChunk: Map<GeneratedCard, number>,
+  quotaByChunk: Map<number, number>,
+  target: number
+): GeneratedCard[] {
+  if (cards.length <= target) return cards;
+  const byChunk = new Map<number, GeneratedCard[]>();
+  for (const c of cards) {
+    const k = cardChunk.get(c) ?? -1;
+    if (!byChunk.has(k)) byChunk.set(k, []);
+    byChunk.get(k)!.push(c);
+  }
+  const removed = new Set<GeneratedCard>();
+  let remaining = cards.length;
+  while (remaining > target) {
+    let bestKey: number | null = null;
+    let bestExcess = -Infinity;
+    let bestCount = -1;
+    for (const [k, list] of byChunk) {
+      const alive = list.filter((c) => !removed.has(c)).length;
+      if (alive === 0) continue;
+      const excess = alive - (quotaByChunk.get(k) ?? 0);
+      if (excess > bestExcess || (excess === bestExcess && alive > bestCount)) {
+        bestKey = k;
+        bestExcess = excess;
+        bestCount = alive;
+      }
+    }
+    if (bestKey === null) break;
+    const list = byChunk.get(bestKey)!;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (!removed.has(list[i])) {
+        removed.add(list[i]);
+        break;
+      }
+    }
+    remaining--;
+  }
+  return cards.filter((c) => !removed.has(c));
 }
 
 /**
@@ -3045,6 +3105,8 @@ Devuelve un objeto JSON estructurado con:
       singlePageSystemPrompt += buildLanguageDirective(language);
 
       let tarjetasAcumuladas: GeneratedCard[] = [];
+      const docenteCardChunk = new Map<GeneratedCard, number>();
+      const docenteQuotaByChunk = new Map<number, number>();
       const accumulatedHistory: ExistingCardHistoryItem[] = [...existingCards];
       let lastProcessedPage = startPage;
       // Fiabilidad: motivo de parada anticipada y página desde la que hay que seguir (nunca se salta una página)
@@ -3076,6 +3138,7 @@ Devuelve un objeto JSON estructurado con:
           lastProcessedPage = chunk.endPage;
           const currentChunkQuota = Math.max(1, chunk.quota + deficitCarryOver);
           const requestChunkQuota = currentChunkQuota + 2;
+          docenteQuotaByChunk.set(chunk.chunkIndex, currentChunkQuota);
           deficitCarryOver = 0;
 
           console.log(
@@ -3203,6 +3266,7 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
 
             if (uniqueCards.length > 0) {
               tarjetasAcumuladas.push(...uniqueCards);
+              for (const uc of uniqueCards) docenteCardChunk.set(uc, chunk.chunkIndex);
               for (const uc of uniqueCards) {
                 accumulatedHistory.push({ front: uc.front, back: uc.back });
               }
@@ -3318,7 +3382,12 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
           }
         }
 
-        tarjetasAcumuladas = tarjetasAcumuladas.slice(0, targetCount);
+        tarjetasAcumuladas = trimDocenteCardsEvenly(
+          tarjetasAcumuladas,
+          docenteCardChunk,
+          docenteQuotaByChunk,
+          targetCount
+        );
       } else {
         // 4B. MOTOR ORIGINAL MODO ESTUDIO (RECUPERADO DE COMMIT 57e614e):
         // Bucle Secuencial Página a Página con Marcapáginas y Modo Minucioso/Exhaustivo.
@@ -3850,6 +3919,8 @@ Devuelve un objeto JSON estructurado con:
       singlePageSystemPrompt += buildLanguageDirective(language);
 
       let tarjetasAcumuladas: GeneratedCard[] = [];
+      const docenteCardChunk = new Map<GeneratedCard, number>();
+      const docenteQuotaByChunk = new Map<number, number>();
       const accumulatedHistory: ExistingCardHistoryItem[] = [...existingCards];
       let lastProcessedPage = startPage;
       // Fiabilidad: motivo de parada anticipada y página desde la que hay que seguir (nunca se salta una página)
@@ -3881,6 +3952,7 @@ Devuelve un objeto JSON estructurado con:
           lastProcessedPage = chunk.endPage;
           const currentChunkQuota = Math.max(1, chunk.quota + deficitCarryOver);
           const requestChunkQuota = currentChunkQuota + 2;
+          docenteQuotaByChunk.set(chunk.chunkIndex, currentChunkQuota);
           deficitCarryOver = 0;
 
           console.log(
@@ -4031,6 +4103,7 @@ ${chunkText}`;
 
             if (uniqueCards.length > 0) {
               tarjetasAcumuladas.push(...uniqueCards);
+              for (const uc of uniqueCards) docenteCardChunk.set(uc, chunk.chunkIndex);
               for (const uc of uniqueCards) {
                 accumulatedHistory.push({ front: uc.front, back: uc.back });
               }
@@ -4139,7 +4212,12 @@ ${rescueText}`;
           }
         }
 
-        tarjetasAcumuladas = tarjetasAcumuladas.slice(0, targetCount);
+        tarjetasAcumuladas = trimDocenteCardsEvenly(
+          tarjetasAcumuladas,
+          docenteCardChunk,
+          docenteQuotaByChunk,
+          targetCount
+        );
       } else {
         // 4B. MOTOR ORIGINAL MODO ESTUDIO DOCX (RECUPERADO DE COMMIT 57e614e):
         // Bucle Secuencial Virtual Página a Página con Marcapáginas y Modo Minucioso/Exhaustivo.
