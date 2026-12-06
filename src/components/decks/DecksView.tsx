@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import { visibleDeckDescription } from '@/lib/docenteTag';
 import Link from 'next/link';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { useDeckStore, useAuthStore, useStreakStore, useLanguageStore, useAtlasStore, useTutorialStore, type DeckWithStats } from '@/stores';
@@ -1093,7 +1094,7 @@ function DecksViewContent() {
                         <span>{deck.title}</span>
                       </h3>
                       <p className="text-[10px] sm:text-xs text-slate-600 dark:text-neutral-400 mt-0.5 sm:mt-1 line-clamp-1 sm:line-clamp-2 leading-tight sm:leading-relaxed min-h-0 sm:min-h-[2rem]">
-                        {deck.description || 'Carpeta organizadora de temas y mazos.'}
+                        {visibleDeckDescription(deck.description) || 'Carpeta organizadora de temas y mazos.'}
                       </p>
 
                       {/* Recuento de Elementos Contenidos */}
@@ -1267,7 +1268,7 @@ function DecksViewContent() {
                       </Link>
                     )}
                     <p className="text-[10px] sm:text-xs text-slate-600 dark:text-neutral-400 mt-0.5 sm:mt-1 line-clamp-1 sm:line-clamp-2 leading-tight sm:leading-relaxed min-h-0 sm:min-h-[2rem]">
-                      {deck.description || 'Sin descripción añadida.'}
+                      {visibleDeckDescription(deck.description) || 'Sin descripción añadida.'}
                     </p>
 
                     {/* Indicador Numérico de Tarjetas a Repasar Hoy (FSRS due_date) */}

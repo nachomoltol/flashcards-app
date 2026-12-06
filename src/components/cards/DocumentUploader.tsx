@@ -240,7 +240,7 @@ export function DocumentUploader({
 }: DocumentUploaderProps) {
   const { user } = useAuthStore();
   const { cards, createCardsBatch } = useCardStore();
-  const { currentDeck } = useDeckStore();
+  const { currentDeck, updateDeck } = useDeckStore();
   const { openProModal } = useProModalStore();
   const { language, t } = useLanguageStore();
   const isEn = language === 'en';
@@ -915,15 +915,13 @@ export function DocumentUploader({
         if (effectivePedagogicalMode === 'didactic') {
           try {
             const currentDesc = currentDeck?.description || '';
-            const alreadyMarked =
-              currentDesc.toLowerCase().includes('docente') ||
-              currentDesc.toLowerCase().includes('didactic');
+            // Etiqueta interna para la hoja de examen (materia, tipo y edad); el PDF la muestra limpia
+            const alreadyMarked = currentDesc.includes('[Modo Docente');
 
             if (!alreadyMarked) {
-              const updatedDesc = currentDesc
-                ? `${currentDesc} [Modo Docente • ${docenteFormat} • ${targetAudience}]`
-                : `[Modo Docente] Formato: ${docenteFormat} • Audiencia: ${targetAudience}`;
-              await supabase.from('decks').update({ description: updatedDesc }).eq('id', deckId);
+              const updatedDesc = `${currentDesc ? `${currentDesc} ` : ''}[Modo Docente • ${docenteFormat} • ${targetAudience}]`;
+              // updateDeck guarda y además refresca el mazo en memoria, para que el PDF salga como examen sin recargar
+              await updateDeck(deckId, { description: updatedDesc });
             }
           } catch (updateDeckErr) {
             console.warn('No se pudo actualizar metadatos docentes en el mazo:', updateDeckErr);
@@ -2111,8 +2109,9 @@ export function DocumentUploader({
                 </div>
               )}
 
-              {/* Formato de Tarjetas (Grid 2x2 Amplio con textos íntegros y compactos) */}
-              <div className="space-y-1.5">
+              {/* Formato de Tarjetas (Grid 2x2). En Modo Docente se oculta: allí manda el selector
+                  "Formato de Evaluación", y tener los dos a la vista hacía que uno pisara al otro. */}
+              <div className={`space-y-1.5 ${pedagogicalMode === 'didactic' ? 'hidden' : ''}`}>
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-800 dark:text-neutral-300">
                     {t('ai_uploader.card_format_label', isEn ? 'Card Format' : 'Formato de Tarjetas')}

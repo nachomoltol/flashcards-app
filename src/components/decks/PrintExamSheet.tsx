@@ -5,6 +5,7 @@ import { parseMultipleChoice, parseBackContent } from '@/components/cards/Format
 import { stripOptionPrefix, sanitizeCardFrontText } from '@/lib/cardUtils';
 import { useLanguageStore } from '@/stores';
 import type { CardFormat } from '@/types/database';
+import { parseDocenteTag } from '@/lib/docenteTag';
 
 export interface PrintCardItem {
   id?: string;
@@ -141,6 +142,42 @@ function renderClozeStudentContent(text: string): React.ReactNode {
 /**
  * Extrae las palabras ocultas y reconstruye el texto resaltando la solución para el docente.
  */
+/**
+ * Cuando la IA escribe en el reverso la frase completa ("... hidrógeno y oxígeno. Explicación"),
+ * saca solo la palabra del hueco comparando con el anverso, y deja aparte la explicación extra.
+ * Así el solucionario no repite la frase dos veces.
+ */
+function extractClozeAnswerFromBack(
+  frontWithGap: string,
+  back: string
+): { answer: string; extra: string } | null {
+  if (!frontWithGap || !back) return null;
+  const gapIndex = frontWithGap.indexOf('[...]');
+  if (gapIndex < 0 || frontWithGap.indexOf('[...]', gapIndex + 5) >= 0) return null;
+  const norm = (x: string) => x.replace(/\s+/g, ' ').trim();
+  const pre = norm(frontWithGap.slice(0, gapIndex));
+  const post = norm(frontWithGap.slice(gapIndex + 5)).replace(/^[.,;:]+/, '').replace(/[.,;:]+$/, '').trim();
+  const b = norm(back);
+  if (!b.toLowerCase().startsWith(pre.toLowerCase())) return null;
+  const rest = b.slice(pre.length).trim();
+  let answer = '';
+  let after = '';
+  if (post) {
+    const idx = rest.toLowerCase().indexOf(post.toLowerCase());
+    if (idx <= 0) return null;
+    answer = rest.slice(0, idx).trim();
+    after = rest.slice(idx + post.length);
+  } else {
+    const m = rest.match(/^(.+?)[.!?](\s|$)/);
+    answer = (m ? m[1] : rest).trim();
+    after = m ? rest.slice(m[0].length) : '';
+  }
+  answer = answer.replace(/[.,;:]+$/, '').trim();
+  if (!answer || answer.split(' ').length > 8) return null;
+  const extra = after.replace(/^[\s.,;:]+/, '').trim();
+  return { answer, extra };
+}
+
 function formatClozeForTeacher(text: string): { highlighted: string; hiddenWords: string[] } {
   if (!text) return { highlighted: '', hiddenWords: [] };
   const hiddenWords: string[] = [];
@@ -279,6 +316,42 @@ function resolveMultipleChoiceSolution(
   };
 }
 
+const AUDIENCE_LABELS: Record<string, { es: string; en: string }> = {
+  '9-11_years': { es: '9 a 11 años', en: 'Ages 9-11' },
+  '12-14_years': { es: '12 a 14 años', en: 'Ages 12-14' },
+  '15-17_years': { es: '15 a 17 años', en: 'Ages 15-17' },
+  university_plus: { es: 'Universidad / +18', en: 'University / 18+' },
+};
+
+const DOCENTE_FORMAT_LABELS: Record<string, { es: string; en: string }> = {
+  mixed_test: { es: 'Test variado', en: 'Mixed test' },
+  multiple_choice: { es: 'Tipo test', en: 'Multiple choice' },
+  true_false: { es: 'Verdadero o falso', en: 'True or false' },
+  cloze: { es: 'Completar huecos', en: 'Fill in the blanks' },
+  basic: { es: 'Pregunta corta', en: 'Short answer' },
+  open_cases: { es: 'Casos con rúbrica', en: 'Cases with rubric' },
+};
+
+function resolvePrintFormat(card: PrintCardItem): string {
+  const cleanFront = sanitizeCardFrontText(card.front);
+  const hasFourMcOptions = parseMultipleChoice(cleanFront).options.length >= 4;
+  const isClozePattern = /(\{\{c\d+::.*?\}\}|\[\s*(?:\.{2,}|\u2026+|_{2,}|\d+)?\s*\]|_{3,})/.test(card.front || '');
+  let fmt = String(card.cardFormat || card.card_format || (card.card_type === 'cloze' ? 'cloze' : 'basic'));
+  if ((fmt === 'cloze' || card.card_type === 'cloze' || isClozePattern) && !hasFourMcOptions) fmt = 'cloze';
+  return fmt;
+}
+
+/** Instrucciones del examen según los tipos de pregunta que contiene. */
+function buildDocenteInstructions(cards: PrintCardItem[], isEn: boolean): string {
+  const formats = new Set(cards.map(resolvePrintFormat));
+  const parts: string[] = [isEn ? 'Instructions: Read each question carefully.' : 'Instrucciones: Lea atentamente cada enunciado.'];
+  if (formats.has('multiple_choice')) parts.push(isEn ? 'In multiple-choice questions, mark the correct option with an X (only one is correct).' : 'En las preguntas de test, marque con una X la opción correcta (solo hay una).');
+  if (formats.has('true_false')) parts.push(isEn ? 'Write T (true) or F (false) next to each statement.' : 'Escriba V (verdadero) o F (falso) junto a cada afirmación.');
+  if (formats.has('cloze')) parts.push(isEn ? 'Fill in each blank with the missing word or figure.' : 'Complete cada hueco con la palabra o la cifra que falta.');
+  if (formats.has('basic')) parts.push(isEn ? 'Answer the open questions in the space provided.' : 'Responda las preguntas abiertas en el espacio asignado.');
+  return parts.join(' ');
+}
+
 export function PrintExamSheet({
   deckTitle = 'Cuaderno de Repaso',
   deckDescription,
@@ -306,6 +379,11 @@ export function PrintExamSheet({
     return null;
   }
 
+  const docenteTag = parseDocenteTag(deckDescription);
+  const visibleDescription = docenteTag.cleanDescription;
+  const audienceLabel = docenteTag.audience ? AUDIENCE_LABELS[docenteTag.audience]?.[isEn ? 'en' : 'es'] : undefined;
+  const formatLabel = docenteTag.format ? DOCENTE_FORMAT_LABELS[docenteTag.format]?.[isEn ? 'en' : 'es'] : undefined;
+
   return (
     <div
       className={`print-exam-root w-full bg-white text-black font-sans leading-tight pt-1 ${
@@ -327,16 +405,28 @@ export function PrintExamSheet({
                   : (isEn ? 'STUDY & SELF-ASSESSMENT WORKBOOK' : 'CUADERNO DE REPASO Y AUTOEVALUACIÓN')}
               </h1>
               <p className="text-[9.5pt] text-neutral-800 font-semibold mt-0.5 leading-snug">
-                {isDocente ? deckDescription : deckTitle}
-                {!isDocente && deckDescription && (
-                  <span className="font-normal italic text-neutral-600"> • {deckDescription}</span>
+                {isDocente ? visibleDescription : deckTitle}
+                {!isDocente && visibleDescription && (
+                  <span className="font-normal italic text-neutral-600"> • {visibleDescription}</span>
                 )}
               </p>
+              {isDocente && (formatLabel || audienceLabel) && (
+                <p className="text-[9pt] text-neutral-700 mt-0.5">
+                  {[isEn ? 'Exam' : 'Examen', formatLabel, audienceLabel].filter(Boolean).join(' · ')}
+                </p>
+              )}
             </div>
-            <div className="text-right shrink-0">
-              <span className="inline-block border border-black px-2 py-0.5 text-[9pt] font-mono font-bold uppercase">
+            <div className="text-right shrink-0 space-y-1">
+              <span className="block border border-black px-2 py-0.5 text-[9pt] font-mono font-bold uppercase">
                 {cards.length} {isEn ? 'QUESTIONS' : 'PREGUNTAS'}
               </span>
+              {isDocente && (
+                <span className="block text-[8.5pt] font-semibold">
+                  {isEn
+                    ? `1 point each · Total: ${cards.length} points`
+                    : `1 punto cada una · Total: ${cards.length} puntos`}
+                </span>
+              )}
             </div>
           </div>
 
@@ -358,12 +448,7 @@ export function PrintExamSheet({
           {/* Instrucciones al usuario: bifurcadas */}
           <p className="text-[8.5pt] text-neutral-600 italic leading-snug pt-0.5">
             {isDocente
-              ? t(
-                  'deck_detail.print_instructions',
-                  isEn
-                    ? 'Instructions: Read each question carefully. Mark the correct answer with an X or complete your answer in the designated space.'
-                    : 'Instrucciones: Lea atentamente cada enunciado. Marque con una X la opción correcta o desarrolle su respuesta en el espacio asignado.'
-                )
+              ? buildDocenteInstructions(cards, isEn)
               : (isEn
                   ? 'Instructions: Read each question carefully to test your conceptual understanding. Check the reasoned solutions at the end of the document.'
                   : 'Instrucciones: Lea cada cuestión y compruebe su nivel de asimilación conceptual. Consulte las soluciones razonadas al final del documento.')}
@@ -536,7 +621,9 @@ export function PrintExamSheet({
           <div className="flex items-center justify-between text-[9pt] text-neutral-700">
             <span>
               {isDocente ? 'Materia / Examen:' : 'Mazo / Temario:'}{' '}
-              <strong className="text-black">{deckTitle}</strong>
+              <strong className="text-black">
+                {[deckTitle, isDocente ? visibleDescription : '', isDocente ? audienceLabel : ''].filter(Boolean).join(' · ')}
+              </strong>
             </span>
             <span>
               Total: <strong>{cards.length} {isEn ? 'questions' : 'preguntas'}</strong>
@@ -574,6 +661,10 @@ export function PrintExamSheet({
 
             const parsedBack = parseBackContent(card.back, fmt);
             const clozeTeacher = fmt === 'cloze' ? formatClozeForTeacher(card.front) : null;
+            const clozeFromBack =
+              clozeTeacher && clozeTeacher.hiddenWords.length === 0
+                ? extractClozeAnswerFromBack(clozeTeacher.highlighted, String(card.back || ''))
+                : null;
             const mcResolution =
               fmt === 'multiple_choice' ? resolveMultipleChoiceSolution(card.front, card.back) : null;
 
@@ -606,12 +697,19 @@ export function PrintExamSheet({
                           {sanitizeSolutionText(
                             clozeTeacher?.hiddenWords.length
                               ? clozeTeacher.hiddenWords.join(', ')
+                              : clozeFromBack
+                              ? clozeFromBack.answer
                               : parsedBack.verdict || card.back
                           )}
                         </span>
                         {clozeTeacher?.highlighted && (
                           <p className="text-[8.5pt] text-neutral-600 mt-1 italic leading-snug">
-                            &ldquo;{clozeTeacher.highlighted}&rdquo;
+                            &ldquo;
+                            {clozeFromBack
+                              ? clozeTeacher.highlighted.replace('[...]', `[${clozeFromBack.answer}]`)
+                              : clozeTeacher.highlighted}
+                            &rdquo;
+                            {clozeFromBack?.extra ? ` ${clozeFromBack.extra}` : ''}
                           </p>
                         )}
                       </div>

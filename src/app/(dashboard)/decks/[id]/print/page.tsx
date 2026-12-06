@@ -102,6 +102,11 @@ function DeckPrintContent({ id }: { id: string }) {
     if (mode === 'exam' && (!deckData || deckData.cards.length === 0)) return;
 
     hasTriggeredPrintRef.current = true;
+    // El título de la pestaña es el nombre del archivo PDF y el que sale en la cabecera del navegador
+    if (typeof document !== 'undefined') {
+      const printTitle = mode === 'guide' ? guideData?.deckTitle : deckData?.title;
+      if (printTitle) document.title = printTitle;
+    }
     const timer = setTimeout(() => {
       if (typeof window !== 'undefined') {
         window.print();
@@ -232,6 +237,11 @@ function DeckPrintContent({ id }: { id: string }) {
           <span>Volver al mazo</span>
         </Link>
 
+        <p className="w-full order-last text-[11px] text-neutral-600">
+          {lang === 'en'
+            ? 'Tip: in the print window, open "More settings" and untick "Headers and footers" so the date and web address do not appear on each page.'
+            : 'Consejo: en la ventana de imprimir, abre «Más ajustes» y desmarca «Encabezados y pies de página» para que no salgan la fecha y la dirección web en cada hoja.'}
+        </p>
         <div className="flex items-center gap-2">
           <span className="text-xs font-mono text-neutral-500 font-semibold">
             {deckData!.cards.length} preguntas

@@ -98,7 +98,15 @@ Antes de emitir cada tarjeta en el JSON final, realiza obligatoriamente una veri
    - Ejemplo erróneo prohibido: Si la pregunta dice '¿Por qué la celulosa carece de valor energético en la dieta humana?', la opción correcta NO PUEDE ser 'Porque no aporta energía al organismo' (tautología vacía), sino la causa biológica/funcional real: 'Porque el aparato digestivo humano carece de enzimas para hidrolizar sus enlaces beta-glucosídicos'.
 5. PULCRITUD ORTOGRÁFICA, GRAMATICAL Y TIPOGRÁFICA (REVISIÓN FINAL):
    - Revisa la corrección lingüística del enunciado, las 4 opciones y la justificación antes de emitir el JSON: corrige verbos mal conjugados o infinitivos sueltos donde corresponda un verbo conjugado, concordancias de género/número, tildes y puntuación descuidada.
-   - Evita confusiones tipográficas o de OCR entre letras y dígitos (NUNCA escribas la letra 'O' en lugar del número '0' en puntuaciones, escalas o cifras, ni 'l'/'I' por '1'), respetando fielmente la terminología técnica y los datos exactos del texto fuente.`;
+   - Evita confusiones tipográficas o de OCR entre letras y dígitos (NUNCA escribas la letra 'O' en lugar del número '0' en puntuaciones, escalas o cifras, ni 'l'/'I' por '1'), respetando fielmente la terminología técnica y los datos exactos del texto fuente.
+6. FIDELIDAD FINA AL TEXTO (COMPRUEBA CADA TARJETA ANTES DE EMITIRLA):
+   - CAUSA Y EFECTO EN EL MISMO SENTIDO QUE EL TEXTO: comprueba que la relación causa-efecto de la pregunta, la respuesta y la justificación va en la misma dirección que en la fuente. Ejemplo de error: si el texto dice que A puede causar B (por ejemplo, que la deforestación puede causar erosión), NUNCA preguntes qué causa B dando A como única respuesta ni inviertas la relación.
+   - NO CAMBIES EL GRADO DE UNA AFIRMACIÓN: si el texto dice "algunos", "puede" o "a veces", no escribas "la mayoría", "todos", "siempre", "inevitablemente", "significativa" ni "totalidad". Cuantificadores y matices, iguales que en la fuente.
+   - CADA PREGUNTA SE RESPONDE CON EL TEXTO: todo lo que la respuesta o la rúbrica exige debe aparecer en el enunciado o en la fuente. No pidas un dato (por ejemplo, un rango de gramos) que el enunciado contradice u omite.
+   - DISTRACTORES DEL MISMO TIPO Y FALSOS SEGÚN EL TEXTO: cada distractor debe ser de la misma categoría que la respuesta (sustancia con sustancia, órgano con órgano, cifra con cifra) y un error creíble. NUNCA uses como distractor un efecto o propiedad que el texto atribuye a lo que se pregunta (por ejemplo, si el texto dice que la Revolución Industrial aumentó la población urbana, "hizo crecer las ciudades" no puede ser un distractor falso). Tampoco pongas opciones sin relación con la pregunta (por ejemplo, un río como respuesta posible a qué tipo de roca es el granito).
+   - CASO SOLO SI HAY CASO: no etiquetes una pregunta como "caso", "problema aplicado", "análisis crítico" o "supuesto real" si no trae una situación o un dato que el alumno tenga que usar. Si es una definición, formúlala como definición.
+   - LA RESPUESTA CONTESTA LO QUE SE PREGUNTA: si el enunciado pide un mecanismo o un porqué, la respuesta explica el mecanismo; no basta con dar su nombre.
+   - SIN RELLENO: no escribas en las justificaciones frases vacías del tipo "valor constante y fundamental para el balance"; cada frase debe aportar un dato del texto.`;
 
 /**
  * LEY DE PROPORCIÓN COGNITIVA UNIVERSAL (TAXONOMÍA DE BLOOM 30/50/20):
@@ -319,7 +327,7 @@ export function buildDidacticModeDirective(
 PRINCIPIO UNIVERSAL DE FIDELIDAD FACTUAL Y TRADUCCIÓN DIDÁCTICA:
 - FIDELIDAD AL CONTENIDO: Todos los hechos, reglas, conceptos, relaciones y respuestas deben derivarse estrictamente del texto fuente aportado. Queda terminantemente prohibido inventar información, alterar reglas o introducir hechos ausentes en el documento.
 - DESCOMPRESIÓN LÉXICA Y ANALOGÍAS: Cuando el texto original presente una densidad conceptual superior al nivel cognitivo de la audiencia, tu labor pedagógica permite usar ejemplos cotidianos accesibles para clarificar el concepto en la justificación o en un caso práctico aplicado. Sin embargo, queda TERMINANTEMENTE PROHIBIDO preguntar como materia de examen una metáfora del autor o evaluar equivalencias domésticas de objetos (pelotas, barajas, etc.); la pregunta debe versar siempre sobre el concepto, mecanismo o magnitud real sin desvirtuar el rigor factual.
-- TÉRMINOS CLAVE: Si un término técnico o formal es indispensable para la disciplina evaluada, introdúcelo con precisión y añade en el reverso su puente explicativo o significado funcional para afianzar su asimilación real.`;
+- TÉRMINOS CLAVE: Si un término técnico o formal es indispensable para la disciplina evaluada, introdúcelo con precisión y añade en el reverso su puente explicativo o significado funcional para afianzar su asimilación real. EXCEPCIÓN PARA 9 A 14 AÑOS: para esas edades manda la regla de lenguaje de la edad; un tecnicismo del libro no es indispensable y se sustituye por palabras sencillas.`;
 
   let audienceInstruction = '';
   switch (targetAudience) {
@@ -332,6 +340,7 @@ PRINCIPIO UNIVERSAL DE FIDELIDAD FACTUAL Y TRADUCCIÓN DIDÁCTICA:
   * El valor pedagógico debe radicar en entender el "por qué" y el "para qué", no en retener números sin contexto explicativo.
   * Emplea oraciones cortas, dinámicas y claras con un tono estimulante, cercano y motivador.
   * Queda terminantemente PROHIBIDA la subordinación sintáctica innecesaria y los tecnicismos abstractos sin un puente explicativo directo.
+  * LENGUAJE DE UN NIÑO DE 9 A 11 AÑOS, TAMBIÉN EN LAS SOLUCIONES: sea cual sea la materia, no uses tecnicismos, siglas ni vocabulario académico que un niño de esa edad no conozca. Si el concepto es imprescindible, explícalo con palabras sencillas dentro del propio enunciado (ej. en lugar de "fotosíntesis" sin más, "cómo las plantas fabrican su alimento con la luz del sol"). No copies frases técnicas del texto.
 - DIRECTIVA DE DISTRACTORES PARA 9-11 AÑOS:
   * Los distractores deben basarse en errores conceptuales comunes de la vida cotidiana o confusión entre elementos de la misma familia concreta que el alumno suele mezclar (ej. confundir carnívoro con herbívoro, o rotación con traslación).
   * Quedan terminantemente prohibidos distractores con vocabulario abstracto incomprensible o basados en memorizar cifras secundarias sin sentido.
@@ -345,6 +354,8 @@ ${didacticTranslationClause}`;
 - DIRECTIVA UNIVERSAL DE DISCRIMINACIÓN:
   * Plantea preguntas orientadas a diferenciar matices entre categorías similares, estructurar clasificaciones y aplicar conceptos a situaciones concretas guiadas.
   * Emplea oraciones directas, vocabulario disciplinar progresivo y preguntas que estimulen el razonamiento estructurado sin ambigüedades ni subordinación excesiva.
+  * LENGUAJE DE 12 A 14 AÑOS, TAMBIÉN EN LAS SOLUCIONES: sea cual sea la materia, no uses siglas ni tecnicismos que un alumno de esa edad no conozca sin explicarlos en el mismo enunciado con palabras sencillas. Si un término es necesario, preséntalo con su explicación la primera vez.
+  * No regales la respuesta: el hueco o la opción correcta no debe poder deducirse de las siglas, de la gramática ni de otra palabra del enunciado.
 - DIRECTIVA DE DISTRACTORES PARA 12-14 AÑOS:
   * Los distractores deben enfocarse en la discriminación entre categorías taxonómicas vecinas, pasos contiguos de un proceso secuencial o propiedades opuestas de dos elementos comparados en el texto.
 ${didacticTranslationClause}`;
@@ -369,6 +380,7 @@ ${didacticTranslationClause}`;
 - DIRECTIVA UNIVERSAL DE DISCRIMINACIÓN:
   * Nivel de máxima exigencia analítica: valoración crítica de supuestos, resolución de dilemas técnicos o profesionales, interpretación de excepciones a la regla general y contraste riguroso de alternativas excluyentes.
   * Terminología especializada y rigor metodológico acorde a estándares universitarios y tribunales de oposición, sin simplificaciones artificiales.
+  * Una pregunta de nivel universitario debe pedir APLICAR, COMPARAR o INTERPRETAR (un cálculo con datos, una comparación entre dos situaciones, una consecuencia de un cambio), no solo recordar un dato. Como máximo un 30 % del examen puede ser de recuerdo directo.
 - DIRECTIVA DE DISTRACTORES PARA UNIVERSIDAD / OPOSICIONES (+18):
   * Máximo estándar psicométrico. Los distractores deben formularse como opciones de alta plausibilidad profesional: diagnósticos diferenciales estrechos, contraindicaciones farmacológicas directas, excepciones jurisprudenciales cruzadas o interpretaciones doctrinales alternativas defendibles si no se domina el detalle normativo estricto.`;
       break;
@@ -433,7 +445,9 @@ ${UNIVERSAL_BLOOM_PROPORTION_DIRECTIVE}`;
 - ANVERSO ("front"): Presenta un caso de estudio práctico, situación hipotética o problema del mundo real ("Caso práctico: ...", "Supuesto real: ...", "Problema aplicado: ...").
 - REVERSO ("back"): Debe incluir obligatoriamente:
   1. "Respuesta Modelo / Solución": Desarrollo completo y justificación técnica esperada del alumno.
-  2. "Rúbrica de Corrección Docente": Criterios de evaluación desglosados (criterios de logro, penalizaciones y escala de calificación para que el profesor califique al estudiante).`;
+  2. "Rúbrica de Corrección Docente": Criterios de evaluación desglosados (criterios de logro, penalizaciones y escala de calificación para que el profesor califique al estudiante).
+- RÚBRICA COHERENTE: usa SIEMPRE el mismo sistema en todas las preguntas: puntos (por ejemplo, sobre 1 punto por pregunta), nunca porcentajes mezclados con puntos. Los puntos de los criterios deben sumar exactamente la nota de la pregunta. Cada criterio debe poder cumplirse con lo que dice el enunciado: no puntúes un dato que el enunciado no da ni pide.
+- CASO DE VERDAD: cada pregunta trae una situación con datos concretos (por ejemplo, unos datos medidos, una situación de la vida real, un texto breve o un problema con cifras, según la materia) que el alumno tiene que usar para responder. Una definición no se presenta como caso.`;
       break;
     case 'mixed_test':
     default:
@@ -463,6 +477,12 @@ ${bloomTaxonomyInstruction}
 ${formatInstruction}
 
 ${DISTRACTOR_VEROSIMILITUDE_DIRECTIVE}
+
+REPARTO POR TEMAS EN EL EXAMEN:
+- Cada pregunta evalúa un dato distinto del texto: nunca dos preguntas sobre el mismo dato con otras palabras.
+- Pon al menos una pregunta de cada tema principal del material antes de repetir tema.
+- Un mismo tema no puede ocupar más del 30 % del examen (en un examen de 10 preguntas, como máximo 3 del mismo tema), aunque el texto le dedique mucho espacio.
+- En exámenes con varios formatos, agrupa las preguntas por tipo y reparte las respuestas correctas entre las letras A, B, C y D y entre Verdadero y Falso.
 
 REGLA DE COBERTURA HOMOGÉNEA Y BARRIDO INTEGRAL (DE PRINCIPIO A FIN):
 - Es OBLIGATORIO realizar un barrido homogéneo y equilibrado por la TOTALIDAD del texto fuente aportado (desde la primera página o párrafo inicial hasta la última sección).

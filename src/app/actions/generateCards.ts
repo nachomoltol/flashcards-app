@@ -312,6 +312,46 @@ const RIGOR_WARNING_DIRECTIVE = `RIGOR MATEMÁTICO EN LA PROPIEDAD "core_exhaust
 
 
 /**
+ * Recordatorio corto del formato docente que se añade al final de cada petición por bloques.
+ * En el examen de 20 casos solo los primeros bloques traían rúbrica: el recordatorio va en cada lote.
+ */
+function docenteFormatReminder(
+  docenteFormat: DocenteFormat = 'mixed_test',
+  targetAudience: TargetAudience = 'auto'
+): string {
+  return docenteFormatOnlyReminder(docenteFormat) + docenteAudienceReminder(targetAudience) + DOCENTE_TABLE_NOTES_REMINDER;
+}
+
+const DOCENTE_TABLE_NOTES_REMINDER =
+  ' No preguntes por notas al pie, aclaraciones de cómo se ha hecho una tabla, categorías de una tabla ni datos de formato (por ejemplo, qué incluye una columna o en qué rango se agrupa una categoría): pregunta por el contenido que un alumno debe saber.';
+
+/** Recordatorio de lenguaje según la edad (9-14 años: sin tecnicismos, también en las soluciones). */
+function docenteAudienceReminder(targetAudience: TargetAudience): string {
+  if (targetAudience === '9-11_years' || targetAudience === '12-14_years') {
+    const edad = targetAudience === '9-11_years' ? '9 a 11' : '12 a 14';
+    return ` LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: si el texto fuente es de un nivel más alto que esa edad, adáptalo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «evaporación» → «cuando el agua se convierte en vapor por el calor»; «absolutismo» → «cuando el rey tenía todo el poder»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.`;
+  }
+  return '';
+}
+
+function docenteFormatOnlyReminder(docenteFormat: DocenteFormat): string {
+  switch (docenteFormat) {
+    case 'open_cases':
+      return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas, también las últimas, llevan en "back" la "Respuesta Modelo" y después la "Rúbrica de Corrección Docente" con 2 a 4 criterios en puntos que suman exactamente 1 punto. Una tarjeta sin rúbrica no es válida. El enunciado es un caso con datos que el alumno debe usar, no una pregunta de definición.';
+    case 'cloze':
+      return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas en formato "cloze" con un único hueco [...] y la palabra oculta en "back".';
+    case 'true_false':
+      return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas en formato "true_false"; entre el 40 % y el 50 % deben ser falsas.';
+    case 'multiple_choice':
+      return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas en formato "multiple_choice" con 4 opciones y la letra correcta repartida entre a, b, c y d.';
+    case 'basic':
+      return ' RECORDATORIO OBLIGATORIO PARA ESTE LOTE: TODAS las tarjetas en formato "basic" (pregunta corta y respuesta directa).';
+    default:
+      return '';
+  }
+}
+
+/**
  * Genera la sección de formato e integridad para el Modo Docente en lotes de página (PDF / DOCX).
  */
 function getDidacticFormatSection(docenteFormat: DocenteFormat = 'mixed_test'): string {
@@ -2959,8 +2999,8 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
               : `Páginas ${chunk.startPage} a ${chunk.endPage}`;
 
           const chunkUserPrompt = isExhaustiveMode
-            ? `Analiza el bloque (${pageLabel}) del documento aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato: "${docenteFormat}".`
-            : `Analiza el bloque (${pageLabel}) del documento adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula. Asegúrate de cubrir equilibradamente el contenido de todas las páginas del bloque.`;
+            ? `Analiza el bloque (${pageLabel}) del documento aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}`
+            : `Analiza el bloque (${pageLabel}) del documento adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula. Asegúrate de cubrir equilibradamente el contenido de todas las páginas del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}`;
 
           let chunkCandidateCards: GeneratedCard[] = [];
 
@@ -3091,7 +3131,7 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
             const rescueQuotaMandate = `\n\n🚨 DIRECTIVA DE RESCATE DE CUOTA DOCENTE (EXACTAMENTE ${missing} PREGUNTAS NUEVAS):
 - Tu objetivo OBLIGATORIO es generar exactamente ${missing} preguntas adicionales válidas para completar la cuota cerrada del examen docente (${targetCount} preguntas).`;
 
-            const rescueUserPrompt = `Analiza el rango completo (Páginas ${startPage} a ${finalPage}) del documento adjunto y genera exactamente ${missing} preguntas adicionales en "cards" con formato de evaluación docente "${docenteFormat}" que no repitan las preguntas ya formuladas. Aplica el Modo Docente / Didáctico sin metadatos de aula.`;
+            const rescueUserPrompt = `Analiza el rango completo (Páginas ${startPage} a ${finalPage}) del documento adjunto y genera exactamente ${missing} preguntas adicionales en "cards" con formato de evaluación docente "${docenteFormat}" que no repitan las preguntas ya formuladas. Aplica el Modo Docente / Didáctico sin metadatos de aula.${docenteFormatReminder(docenteFormat, targetAudience)}`;
 
             const rescueCall = await callGeminiJson(
               ai,
@@ -3771,11 +3811,11 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
               : '';
 
           const chunkUserPrompt = isExhaustiveMode
-            ? `Analiza el bloque (${pageLabel}) del documento Word aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. ${imageNotice}Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato de evaluación: "${docenteFormat}".
+            ? `Analiza el bloque (${pageLabel}) del documento Word aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. ${imageNotice}Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato de evaluación: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}
  
 --- TEXTO DEL BLOQUE (${pageLabel}) ---
 ${chunkText}`
-            : `Analiza el bloque (${pageLabel}) del documento Word adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula.${imageNotice} Asegúrate de cubrir equilibradamente el contenido de todas las páginas virtuales del bloque.
+            : `Analiza el bloque (${pageLabel}) del documento Word adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula.${imageNotice} Asegúrate de cubrir equilibradamente el contenido de todas las páginas virtuales del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}
 
 --- TEXTO DEL BLOQUE (${pageLabel}) ---
 ${chunkText}`;
@@ -3919,7 +3959,7 @@ ${chunkText}`;
             const rescueQuotaMandate = `\n\n🚨 DIRECTIVA DE RESCATE DE CUOTA DOCENTE (EXACTAMENTE ${missing} PREGUNTAS NUEVAS):
 - Tu objetivo OBLIGATORIO es generar exactamente ${missing} preguntas adicionales válidas para completar la cuota cerrada del examen docente (${targetCount} preguntas).`;
 
-            const rescueUserPrompt = `Analiza el rango completo (Páginas Virtuales ${startPage} a ${finalPage}) del documento Word adjunto y genera exactamente ${missing} preguntas adicionales en "cards" con formato de evaluación docente "${docenteFormat}" que no repitan las preguntas ya formuladas. Aplica el Modo Docente / Didáctico sin metadatos de aula.
+            const rescueUserPrompt = `Analiza el rango completo (Páginas Virtuales ${startPage} a ${finalPage}) del documento Word adjunto y genera exactamente ${missing} preguntas adicionales en "cards" con formato de evaluación docente "${docenteFormat}" que no repitan las preguntas ya formuladas. Aplica el Modo Docente / Didáctico sin metadatos de aula.${docenteFormatReminder(docenteFormat, targetAudience)}
 
 --- TEXTO DEL DOCUMENTO (Páginas Virtuales ${startPage} a ${finalPage}) ---
 ${rescueText}`;
