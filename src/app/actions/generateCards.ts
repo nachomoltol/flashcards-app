@@ -10,7 +10,14 @@ import { YoutubeTranscript } from 'youtube-transcript';
 import { createClient } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import { resolveServerAuthContext } from '@/lib/supabase/serverAuth';
-import { randomizeMultipleChoiceCard, stripOptionPrefix, sanitizeCardFrontText } from '@/lib/cardUtils';
+import {
+  randomizeMultipleChoiceCard,
+  hasIdentifiableCorrectOption,
+  assignBalancedCorrectPositions,
+  countCorrectLetters,
+  stripOptionPrefix,
+  sanitizeCardFrontText,
+} from '@/lib/cardUtils';
 import { deduplicateCandidateCards } from '@/lib/cardDeduplication';
 import { generateExhaustiveSummaryFromRawText } from '@/app/actions/generateDeckSummary';
 import { GEMINI_DEFAULT_MODEL } from '@/lib/aiConfig';
@@ -29,6 +36,7 @@ import {
   PAGE_CALL_TIMEOUT_MS,
   MULTI_PAGE_CALL_TIMEOUT_MS,
   TEXT_CALL_TIMEOUT_MS,
+  SOFT_TIME_BUDGET_MS,
   type GenerationClock,
   type GenerationMetrics,
   type GeminiFailureKind,
@@ -987,7 +995,7 @@ function processGeneratedCards(
   const allowedCards = parsedCards
     .filter((card) => !isDisallowedCardContent(card, allowTableMetadata))
     .filter((card) => isDocenteMode || card.relevance_tier !== 'C_trivial_filler');
-  return allowedCards.slice(0, targetCount).map((card, idx) => {
+  const mappedCards = allowedCards.map((card, idx) => {
     let front = (card.front || '').trim();
     let back = (card.back || '').trim();
     const resolvedFormat = (card.cardFormat as CardFormat) || cardFormat;
@@ -1187,8 +1195,159 @@ function processGeneratedCards(
       correct_option_index: card.correct_option_index,
     };
 
+    // Si la correcta no se puede identificar con certeza (antes se daba por buena la opción a), se descarta la tarjeta
+    if (!hasIdentifiableCorrectOption(cleaned)) {
+      return null;
+    }
     return randomizeMultipleChoiceCard(cleaned);
   });
+
+  const validCards = mappedCards.filter((c): c is GeneratedCard => c !== null);
+  const finalCards = validCards.slice(0, targetCount);
+  // Si se descartó alguna tarjeta, mantener la numeración generation_index correlativa
+  if (validCards.length !== mappedCards.length) {
+    return finalCards.map((c, i) => ({ ...c, generation_index: i + 1 }));
+  }
+  return finalCards;
+}
+
+/**
+ * Detecta si una tarjeta es Verdadero/Falso y si su respuesta es "Falso".
+ */
+function getTrueFalseKind(card: GeneratedCard): 'true' | 'false' | null {
+  const m = (card.back || '').trim().match(/^\s*(?:\*{1,2})?\s*(Verdadero|Falso)/i);
+  if (m) return m[1].toLowerCase() === 'falso' ? 'false' : 'true';
+  return null;
+}
+
+function isTrueFalseCard(card: GeneratedCard): boolean {
+  return card.cardFormat === 'true_false' || getTrueFalseKind(card) !== null;
+}
+
+const TRUE_FALSE_REBALANCE_TIMEOUT_MS = 15000;
+/** Solo se corrige el reparto V/F si quedan al menos 20 s antes del presupuesto blando (150 s). */
+const TRUE_FALSE_REBALANCE_MIN_REMAINING_MS = 20000;
+
+/**
+ * Si el lote tiene pocas afirmaciones falsas (< 35 % de las V/F), reescribe algunas verdaderas como falsas
+ * con UNA llamada corta a Gemini. Nunca lanza y no cuenta como generación (no toca cuotas).
+ */
+async function rebalanceTrueFalseCards(
+  cards: GeneratedCard[],
+  opts: { apiKey?: string; clock?: GenerationClock; language?: string }
+): Promise<GeneratedCard[]> {
+  try {
+    if (!opts.apiKey) return cards;
+    if (opts.clock && SOFT_TIME_BUDGET_MS - opts.clock.elapsedMs() < TRUE_FALSE_REBALANCE_MIN_REMAINING_MS) {
+      return cards;
+    }
+    const tfIndexes: number[] = [];
+    let falseCount = 0;
+    cards.forEach((c, i) => {
+      if (!isTrueFalseCard(c)) return;
+      tfIndexes.push(i);
+      if (getTrueFalseKind(c) === 'false') falseCount++;
+    });
+    const n = tfIndexes.length;
+    if (n < 2 || falseCount / n >= 0.35) return cards;
+
+    const k = Math.min(Math.max(1, Math.round(0.45 * n)) - falseCount, n - falseCount);
+    if (k <= 0) return cards;
+
+    const trueIndexes = tfIndexes.filter((i) => getTrueFalseKind(cards[i]) === 'true');
+    const chosen = [...trueIndexes].sort(() => Math.random() - 0.5).slice(0, k);
+    if (chosen.length === 0) return cards;
+
+    const items = chosen.map((cardIdx, id) => ({
+      id: id + 1,
+      afirmacion: (cards[cardIdx].question || cards[cardIdx].front || '').trim(),
+    }));
+    const lang = opts.language || 'es';
+    const prompt = `Reescribe cada afirmación VERDADERA como una afirmación FALSA cambiando un único dato verificable (una cifra, una causa o un término) por otro creíble.
+REGLAS: no uses "no", "nunca", "siempre" ni negaciones forzadas; no inventes un tema nuevo; mantén la misma estructura y longitud aproximada; la afirmación falsa debe ser claramente incorrecta respecto a la original.
+Para cada una devuelve "id", "afirmacion_falsa" y "explicacion" (breve, indicando cuál es la versión correcta, que es la afirmación original).
+Escribe todo en el idioma con código "${lang}".
+Responde SOLO con JSON: {"items":[{"id":1,"afirmacion_falsa":"...","explicacion":"..."}]}
+
+AFIRMACIONES:
+${JSON.stringify(items)}`;
+
+    const ai = new GoogleGenAI({ apiKey: opts.apiKey });
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 4096,
+            abortSignal: signal,
+          },
+        }),
+      TRUE_FALSE_REBALANCE_TIMEOUT_MS
+    );
+
+    let raw = (response.text || '').trim();
+    raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const parsed = JSON.parse(raw) as { items?: unknown };
+    if (!parsed || !Array.isArray(parsed.items)) return cards;
+
+    const result = [...cards];
+    for (const entry of parsed.items as Array<Record<string, unknown>>) {
+      const id = typeof entry?.id === 'number' ? entry.id : Number(entry?.id);
+      const item = items.find((it) => it.id === id);
+      if (!item) continue;
+      const falsa = typeof entry.afirmacion_falsa === 'string' ? entry.afirmacion_falsa.trim() : '';
+      const explicacion = typeof entry.explicacion === 'string' ? entry.explicacion.trim() : '';
+      if (!falsa || !explicacion) continue;
+      if (falsa.toLowerCase() === item.afirmacion.toLowerCase()) continue;
+      if (falsa.length < 10 || falsa.length > Math.max(400, item.afirmacion.length * 2)) continue;
+      if (explicacion.length > 600) continue;
+      const cardIdx = chosen[id - 1];
+      const original = result[cardIdx];
+      result[cardIdx] = {
+        ...original,
+        front: falsa,
+        back: `**Falso**
+
+Explicación: ${explicacion}`,
+        ...(original.question ? { question: falsa } : {}),
+      };
+    }
+    return result;
+  } catch (err) {
+    console.warn('[V/F] No se pudo reequilibrar las falsas (se mantiene el lote original):', err);
+    return cards;
+  }
+}
+
+/**
+ * Paso final común a todos los flujos de generación: repone falsas en V/F y reparte de forma
+ * equilibrada la letra de la respuesta correcta en las multiple_choice. Nunca lanza.
+ */
+async function finalizeGeneratedCards(
+  cards: GeneratedCard[],
+  opts: {
+    apiKey?: string;
+    clock?: GenerationClock;
+    language?: string;
+    existingCards?: ExistingCardHistoryItem[];
+  }
+): Promise<GeneratedCard[]> {
+  let result = cards;
+  try {
+    result = await rebalanceTrueFalseCards(result, opts);
+  } catch {
+    // ignorar: se conserva el lote tal cual
+  }
+  try {
+    const counts = countCorrectLetters(opts.existingCards || []);
+    result = assignBalancedCorrectPositions(result, counts);
+  } catch {
+    // ignorar: se conserva el orden actual
+  }
+  return result;
 }
 
 interface ParsedGeminiBatch {
@@ -2174,12 +2333,15 @@ ${languageDirective}`;
       );
     }
 
-    const processedCards = processGeneratedCards(
-      uniqueCards,
-      targetCount,
-      cardFormat,
-      isDocenteMode,
-      isDocenteMode
+    const processedCards = await finalizeGeneratedCards(
+      processGeneratedCards(
+        uniqueCards,
+        targetCount,
+        cardFormat,
+        isDocenteMode,
+        isDocenteMode
+      ),
+      { apiKey, clock, language, existingCards }
     );
 
     // Si tras purgar duplicados no se alcanzó la cuota solicitada, la materia troncal está agotándose
@@ -3298,12 +3460,15 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
         };
       }
 
-      const processedCards = processGeneratedCards(
-        tarjetasAcumuladas,
-        isDocenteMode ? targetCount : tarjetasAcumuladas.length,
-        cardFormat,
-        isDocenteMode,
-        isDocenteMode
+      const processedCards = await finalizeGeneratedCards(
+        processGeneratedCards(
+          tarjetasAcumuladas,
+          isDocenteMode ? targetCount : tarjetasAcumuladas.length,
+          cardFormat,
+          isDocenteMode,
+          isDocenteMode
+        ),
+        { apiKey, clock, language, existingCards }
       );
 
       // Nunca se cobra una generación que no entrega tarjetas
@@ -4146,12 +4311,15 @@ ${currentPageText}`;
         };
       }
 
-      const processedCards = processGeneratedCards(
-        tarjetasAcumuladas,
-        isDocenteMode ? targetCount : tarjetasAcumuladas.length,
-        cardFormat,
-        isDocenteMode,
-        isDocenteMode
+      const processedCards = await finalizeGeneratedCards(
+        processGeneratedCards(
+          tarjetasAcumuladas,
+          isDocenteMode ? targetCount : tarjetasAcumuladas.length,
+          cardFormat,
+          isDocenteMode,
+          isDocenteMode
+        ),
+        { apiKey, clock, language, existingCards }
       );
 
       // Nunca se cobra una generación que no entrega tarjetas
@@ -4536,12 +4704,15 @@ ${buildLanguageDirective(language)}`;
       );
     }
 
-    const processedCards = processGeneratedCards(
-      uniqueCards,
-      targetCount,
-      cardFormat,
-      isDocenteModeFallback,
-      isDocenteModeFallback
+    const processedCards = await finalizeGeneratedCards(
+      processGeneratedCards(
+        uniqueCards,
+        targetCount,
+        cardFormat,
+        isDocenteModeFallback,
+        isDocenteModeFallback
+      ),
+      { apiKey, clock, language, existingCards }
     );
 
     // Si tras purgar duplicados no se alcanzó la cuota solicitada, la materia troncal está agotándose
@@ -5012,12 +5183,15 @@ ${buildLanguageDirective(language)}`;
       coreExhausted = true;
     }
 
-    const processedCards = processGeneratedCards(
-      uniqueCards,
-      targetCount,
-      cardFormat,
-      isDocenteModeUrl,
-      isDocenteModeUrl
+    const processedCards = await finalizeGeneratedCards(
+      processGeneratedCards(
+        uniqueCards,
+        targetCount,
+        cardFormat,
+        isDocenteModeUrl,
+        isDocenteModeUrl
+      ),
+      { apiKey, language, existingCards }
     );
 
     const urlMetrics = {

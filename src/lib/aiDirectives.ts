@@ -89,7 +89,7 @@ Antes de emitir cada tarjeta en el JSON final, realiza obligatoriamente una veri
    - El número entero "correct_option_index" (0 a 3) DEBE coincidir con precisión milimétrica con la posición de dicha opción ganadora en el array "options".
    - Queda ESTRICTAMENTE PROHIBIDO cualquier desajuste lógico o numérico (ejemplo: si la justificación concluye que la respuesta válida son "4 calorías" o "el plazo es de 10 días", el índice 'correct_option_index' bajo ninguna circunstancia puede apuntar a la opción de '7 calorías' o '15 días').
 2. DISTRACTORES PLAUSIBLES PERO INEQUÍVOCAMENTE FALSOS:
-   - Las alternativas incorrectas deben pertenecer al dominio temático del texto para exigir discriminación real, pero deben ser indiscutiblemente falsas, incompletas o no aplicables frente al caso planteado. Antes de cerrar cada pregunta tipo test, comprueba que EXACTAMENTE una opción responde a la pregunta según el texto y que ninguna otra puede defenderse.
+   - Las alternativas incorrectas deben pertenecer al dominio temático del texto para exigir discriminación real, pero deben ser indiscutiblemente falsas, incompletas o no aplicables frente al caso planteado. Antes de cerrar cada pregunta tipo test, comprueba que EXACTAMENTE una opción responde a la pregunta según el texto y que ninguna otra puede defenderse. La respuesta correcta debe ser del mismo tipo que lo que pide el enunciado: si pregunta por una condición, un proceso o un alimento, la respuesta es esa condición, proceso o alimento, nunca una cifra suelta (y al revés). Si el enunciado da un dato (por ejemplo, una glucemia de 135 mg/dl), ese dato debe coincidir con lo que afirma la justificación.
 3. CONCORDANCIA EN VERDADERO/FALSO Y CLOZE:
    - En tarjetas 'true_false', si el texto de la justificación demuestra que la premisa es errónea, la respuesta en 'back' DEBE comenzar categóricamente con '**Falso**', y viceversa.
    - En tarjetas 'cloze', la palabra o fórmula revelada en el reverso DEBE encajar gramatical y conceptualmente con exactitud en el espacio marcado con [...] en el anverso.
@@ -266,6 +266,7 @@ export const EXHAUSTIVE_TABLES_DIRECTIVE = `### DIRECTIVA DE TABLAS, CUADROS Y P
 2. SACAR PUNTA A TODOS LOS CUADROS Y TABLAS CON SENTIDO PRÁCTICO Y DE ESTUDIO:
    - Desglosa FILA POR FILA todas las tablas y cuadros de la página (generando entre 8 y 16 preguntas cuando la tabla sea completa) con verdadero SENTIDO PRÁCTICO Y UTILIDAD DE ESTUDIO: evalúa de forma independiente las definiciones, orígenes/fuentes, funciones, mecanismos, síntomas/deficiencias, comparaciones según condición o estado, valores extremos (máximo y mínimo de cada categoría) y notas al pie.
    - Verifica siempre la alineación exacta de fila y columna para no cruzar datos entre filas distintas.
+   - Copia cada cifra EXACTAMENTE como aparece en su fila y columna (no la redondees ni la tomes de otra fila). Si una cifra o su fila no se leen con claridad, NO la conviertas en pregunta.
 3. PIES DE IMAGEN, ESQUEMAS Y RECUADROS RELEVANTES:
    - Exprime también los pies de figura, esquemas, ilustraciones explicadas y recuadros laterales o de vocabulario siempre que contengan definiciones, mecanismos o datos relevantes dignos de estudio.`;
 
