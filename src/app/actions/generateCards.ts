@@ -14,6 +14,8 @@ import {
   randomizeMultipleChoiceCard,
   hasIdentifiableCorrectOption,
   assignBalancedCorrectPositions,
+  getMultipleChoiceParts,
+  replaceMultipleChoiceDistractors,
   countCorrectLetters,
   stripOptionPrefix,
   sanitizeCardFrontText,
@@ -1702,6 +1704,155 @@ Explicación: ${explicacion}`,
   }
 }
 
+/** Palabras con contenido (5+ letras, sin tildes) para comparar enunciado y opciones. */
+function contentWords(text: string): Set<string> {
+  const words = (text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9\u00f1]+/)
+    .filter((w) => w.length >= 5);
+  return new Set(words);
+}
+
+/**
+ * Motivo por el que una pregunta de test se puede acertar sin saber el tema, o null si está bien:
+ * - "absolutos": alguna incorrecta lleva "solo", "nunca", "exclusivamente"... y la correcta no.
+ * - "longitud": la correcta es claramente más larga y detallada que todas las demás.
+ * - "eco": la correcta repite palabras del enunciado y ninguna incorrecta lo hace.
+ * Vale para cualquier materia.
+ */
+function multipleChoiceGiveaway(parts: { question: string; options: string[]; correctIndex: number }): string | null {
+  const correct = parts.options[parts.correctIndex] || '';
+  const wrong = parts.options.filter((_, i) => i !== parts.correctIndex);
+  if (wrong.length !== 3) return null;
+  if (!hasTrueFalseGiveaway(correct) && wrong.some((w) => hasTrueFalseGiveaway(w))) return 'absolutos';
+  const maxWrong = Math.max(...wrong.map((w) => w.length));
+  const avgWrong = wrong.reduce((a, w) => a + w.length, 0) / 3;
+  if (correct.length >= 40 && correct.length >= avgWrong * 1.45 && correct.length - maxWrong >= 25) return 'longitud';
+  const q = contentWords(parts.question);
+  const overlap = (t: string) => [...contentWords(t)].filter((w) => q.has(w)).length;
+  if (overlap(correct) >= 2 && wrong.every((w) => overlap(w) === 0)) return 'eco';
+  return null;
+}
+
+/**
+ * Reescribe las opciones INCORRECTAS de las preguntas de test que se delatan (absolutos, correcta mucho más
+ * larga o que repite el enunciado). La pregunta, la opción correcta y la solución no se tocan.
+ * Una llamada corta solo si hay preguntas afectadas; si algo falla, se deja el lote como estaba.
+ */
+async function fixGiveawayMultipleChoice(
+  cards: GeneratedCard[],
+  opts: { apiKey?: string; clock?: GenerationClock; language?: string },
+  attempt = 1
+): Promise<GeneratedCard[]> {
+  try {
+    if (!opts.apiKey) return cards;
+    if (opts.clock && SOFT_TIME_BUDGET_MS - opts.clock.elapsedMs() < TRUE_FALSE_REBALANCE_MIN_REMAINING_MS) {
+      console.log('[Test] Sin tiempo para revisar opciones que se delatan.');
+      return cards;
+    }
+    const chosen: { cardIdx: number; parts: { question: string; options: string[]; correctIndex: number }; reason: string }[] = [];
+    let mcTotal = 0;
+    cards.forEach((c, i) => {
+      const parts = getMultipleChoiceParts(c);
+      if (!parts) return;
+      mcTotal++;
+      const reason = multipleChoiceGiveaway(parts);
+      if (reason) chosen.push({ cardIdx: i, parts, reason });
+    });
+    if (attempt === 1) {
+      console.log(
+        `[Test] Revisión de opciones que se delatan: ${mcTotal} preguntas de test, ${chosen.length} afectadas` +
+          (chosen.length ? ` (${chosen.map((c) => c.reason).join(', ')}).` : '.')
+      );
+    }
+    if (chosen.length === 0) return cards;
+
+    const items = chosen.map((c, id) => ({
+      id: id + 1,
+      pregunta: c.parts.question.slice(0, 600),
+      correcta: c.parts.options[c.parts.correctIndex],
+      incorrectas_actuales: c.parts.options.filter((_, i) => i !== c.parts.correctIndex),
+      problema: c.reason,
+    }));
+    const lang = opts.language || 'es';
+    const prompt = `Estas preguntas de test se pueden acertar sin saber el tema porque las opciones incorrectas se delatan:
+- "absolutos": las incorrectas llevan palabras como "solo", "únicamente", "exclusivamente", "siempre", "nunca", "todos", "ninguno".
+- "longitud": la correcta es mucho más larga y detallada que las incorrectas.
+- "eco": la correcta es la única que repite palabras del enunciado.
+Reescribe SOLO las 3 opciones incorrectas de cada pregunta. NO cambies la pregunta ni la opción correcta.
+REGLAS para cada opción incorrecta nueva:
+- Debe ser claramente incorrecta para quien conoce el tema (cambia un dato, una causa, un efecto, una etapa o un concepto vecino del mismo campo), pero creíble para quien no lo conoce.
+- Misma longitud, nivel de detalle, estructura gramatical y tono que la correcta (aproximadamente el mismo número de palabras).
+- Si la correcta usa palabras del enunciado, las incorrectas también deben usar alguna de forma natural.
+- PROHIBIDO usar: solo, sólo, solamente, únicamente, exclusivamente, exclusivo, exclusiva, siempre, nunca, jamás, todos, todas, ninguno, ninguna, nadie, nada, totalmente, completamente, absolutamente, perfectamente, ni, no.
+- Las 3 incorrectas deben ser distintas entre sí y distintas de la correcta. Nada de "todas las anteriores" ni referencias a letras.
+Escribe todo en el idioma con código "${lang}".
+Responde SOLO con JSON: {"items":[{"id":1,"incorrectas":["...","...","..."]}]}
+
+PREGUNTAS:
+${JSON.stringify(items)}`;
+
+    const ai = new GoogleGenAI({ apiKey: opts.apiKey });
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: prompt,
+          config: {
+            temperature: 0.3,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 4096,
+            abortSignal: signal,
+          },
+        }),
+      TRUE_FALSE_REBALANCE_TIMEOUT_MS
+    );
+
+    let raw = (response.text || '').trim();
+    raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const parsed = JSON.parse(raw) as { items?: unknown };
+    if (!parsed || !Array.isArray(parsed.items)) return cards;
+
+    const result = [...cards];
+    let accepted = 0;
+    for (const entry of parsed.items as Array<Record<string, unknown>>) {
+      const id = typeof entry?.id === 'number' ? entry.id : Number(entry?.id);
+      const target = chosen[id - 1];
+      if (!target || !Array.isArray(entry.incorrectas)) continue;
+      const nuevas = (entry.incorrectas as unknown[])
+        .map((x) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : ''))
+        .filter(Boolean);
+      const correct = target.parts.options[target.parts.correctIndex];
+      const norm = (t: string) => t.toLowerCase().replace(/[.,;:]+$/, '').trim();
+      if (nuevas.length !== 3) continue;
+      if (new Set([...nuevas, correct].map(norm)).size !== 4) continue;
+      if (nuevas.some((n) => n.length < 2 || n.length > Math.max(60, correct.length * 2.2))) continue;
+      if (nuevas.some((n) => /^[a-d][\)\.]\s/i.test(n))) continue;
+      const candidate = { ...target.parts, options: [...target.parts.options] };
+      let k = 0;
+      candidate.options = candidate.options.map((o, i) => (i === candidate.correctIndex ? o : nuevas[k++]));
+      if (multipleChoiceGiveaway(candidate) === 'absolutos') {
+        console.log(`[Test] Reescritura rechazada (sigue con absolutos): ${nuevas.join(' | ').slice(0, 160)}`);
+        continue;
+      }
+      const rebuilt = replaceMultipleChoiceDistractors(result[target.cardIdx], nuevas);
+      if (!rebuilt) continue;
+      result[target.cardIdx] = rebuilt;
+      accepted++;
+    }
+    console.log(`[Test] Intento ${attempt}: reescritas ${accepted} de ${chosen.length}.`);
+    if (accepted < chosen.length && attempt < 2) {
+      return fixGiveawayMultipleChoice(result, opts, attempt + 1);
+    }
+    return result;
+  } catch (err) {
+    console.warn('[Test] No se pudieron revisar las opciones que se delatan (se mantiene el lote):', err);
+    return cards;
+  }
+}
+
 /**
  * Modo Docente por bloques: cada bloque pide alguna pregunta de más (colchón). Antes se cortaba con
  * slice(0, N) y se perdía el final del documento (el último bloque entero). Ahora se quitan las
@@ -1771,6 +1922,11 @@ async function finalizeGeneratedCards(
   }
   try {
     result = await fixGiveawayFalseStatements(result, opts);
+  } catch {
+    // ignorar: se conserva el lote tal cual
+  }
+  try {
+    result = await fixGiveawayMultipleChoice(result, opts);
   } catch {
     // ignorar: se conserva el lote tal cual
   }
