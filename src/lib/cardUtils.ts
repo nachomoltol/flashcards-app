@@ -410,3 +410,37 @@ function buildReorderedCard(
     options: shuffledOptions.map((o) => o.text),
   };
 }
+
+/**
+ * Partes de una tarjeta multiple_choice con 4 opciones y correcta identificable.
+ * Devuelve null si no se puede analizar con certeza (o usa referencias posicionales).
+ */
+export function getMultipleChoiceParts(
+  card: GeneratedCard
+): { question: string; options: string[]; correctIndex: number } | null {
+  if (card.cardFormat !== 'multiple_choice') return null;
+  const parsed = parseMultipleChoiceCard(card);
+  if (!parsed || parsed.options.length !== 4 || !parsed.correctOpt) return null;
+  if (hasPositionalOptionReference(parsed.options.map((o) => ({ key: o.origKey, text: o.text })))) return null;
+  return {
+    question: parsed.cleanQuestion || parsed.rawQuestion,
+    options: parsed.options.map((o) => o.text),
+    correctIndex: parsed.options.indexOf(parsed.correctOpt),
+  };
+}
+
+/**
+ * Sustituye el texto de las 3 opciones incorrectas manteniendo la pregunta, la opción correcta,
+ * su posición y el reverso. Devuelve null si la tarjeta no se puede analizar con certeza.
+ */
+export function replaceMultipleChoiceDistractors(card: GeneratedCard, newDistractors: string[]): GeneratedCard | null {
+  if (card.cardFormat !== 'multiple_choice' || newDistractors.length !== 3) return null;
+  const parsed = parseMultipleChoiceCard(card);
+  if (!parsed || parsed.options.length !== 4 || !parsed.correctOpt) return null;
+  const correct = parsed.correctOpt;
+  let k = 0;
+  const updated = parsed.options.map((o) =>
+    o === correct ? o : { origKey: o.origKey, text: newDistractors[k++].replace(/\s+/g, ' ').trim() }
+  );
+  return buildReorderedCard(card, parsed, updated, correct);
+}
