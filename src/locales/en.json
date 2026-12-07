@@ -577,6 +577,8 @@
     "all_included_hint": "All cards in this deck will be included automatically when you click \"Import to My Decks\"."
   },
   "study": {
+    "pro_nudge_text": "{count} cards reviewed! With PRO you get more AI generations and ad-free study on mobile.",
+    "pro_nudge_cta": "See PRO",
     "ad_break_title": "{count} cards done! Keep it up 💪",
     "ad_break_subtitle": "Short break · Ad",
     "zero_inbox_badge": "Zero Inbox Reached!",

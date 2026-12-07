@@ -576,6 +576,8 @@
     "all_included_hint": "Todas las tarjetas del mazo se incluirán automáticamente cuando hagas clic en \"Importar a mis Mazos\"."
   },
   "study": {
+    "pro_nudge_text": "¡{count} tarjetas repasadas! Con PRO tienes más generaciones con IA y estudias sin anuncios en el móvil.",
+    "pro_nudge_cta": "Ver PRO",
     "ad_break_title": "¡Llevas {count} tarjetas! Sigue así 💪",
     "ad_break_subtitle": "Pausa breve · Anuncio",
     "zero_inbox_badge": "¡Zero Inbox Alcanzado!",
