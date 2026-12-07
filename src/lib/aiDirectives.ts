@@ -342,6 +342,7 @@ PRINCIPIO UNIVERSAL DE FIDELIDAD FACTUAL Y TRADUCCIÓN DIDÁCTICA:
   * Queda terminantemente PROHIBIDA la subordinación sintáctica innecesaria y los tecnicismos abstractos sin un puente explicativo directo.
   * LENGUAJE DE UN NIÑO DE 9 A 11 AÑOS, TAMBIÉN EN LAS SOLUCIONES: sea cual sea la materia, no uses tecnicismos, siglas ni vocabulario académico que un niño de esa edad no conozca. Si el concepto es imprescindible, explícalo con palabras sencillas dentro del propio enunciado (ej. en lugar de "fotosíntesis" sin más, "cómo las plantas fabrican su alimento con la luz del sol"). No copies frases técnicas del texto.
   * QUÉ PREGUNTAR CUANDO EL TEXTO ES DE NIVEL MÁS ALTO QUE LA EDAD (cualquier materia): elige los hechos concretos, ejemplos, etapas observables y situaciones de la vida diaria que trae el texto, y deja fuera las teorías, modelos, escuelas, autores, clasificaciones abstractas y debates entre expertos. Pregunta por lo que un niño puede ver, imaginar o relacionar con su vida.
+  * CIFRAS: no preguntes cifras de tablas, porcentajes, rangos, gramos ni medidas exactas, ni las pongas como respuesta de un hueco. Si un dato numérico importa, pregúntalo como comparación sencilla («más que», «menos que», «la mayor parte»).
 - DIRECTIVA DE DISTRACTORES PARA 9-11 AÑOS:
   * Los distractores deben basarse en errores conceptuales comunes de la vida cotidiana o confusión entre elementos de la misma familia concreta que el alumno suele mezclar (ej. confundir carnívoro con herbívoro, o rotación con traslación).
   * Quedan terminantemente prohibidos distractores con vocabulario abstracto incomprensible o basados en memorizar cifras secundarias sin sentido.
@@ -358,6 +359,7 @@ ${didacticTranslationClause}`;
   * LENGUAJE DE 12 A 14 AÑOS, TAMBIÉN EN LAS SOLUCIONES: sea cual sea la materia, no uses siglas ni tecnicismos que un alumno de esa edad no conozca sin explicarlos en el mismo enunciado con palabras sencillas. Si un término es necesario, preséntalo con su explicación la primera vez.
   * No regales la respuesta: el hueco o la opción correcta no debe poder deducirse de las siglas, de la gramática ni de otra palabra del enunciado.
   * QUÉ PREGUNTAR CUANDO EL TEXTO ES DE NIVEL MÁS ALTO QUE LA EDAD (cualquier materia): prioriza hechos, ejemplos, procesos y etapas concretas; una teoría o modelo solo se pregunta por su idea principal explicada con palabras sencillas, nunca por su nombre técnico ni por sus autores.
+  * CIFRAS: no preguntes cifras de tablas, rangos ni medidas exactas para memorizar; si un dato numérico importa, pregúntalo como comparación o como idea («el doble», «la mayor parte»).
 - DIRECTIVA DE DISTRACTORES PARA 12-14 AÑOS:
   * Los distractores deben enfocarse en la discriminación entre categorías taxonómicas vecinas, pasos contiguos de un proceso secuencial o propiedades opuestas de dos elementos comparados en el texto.
 ${didacticTranslationClause}`;

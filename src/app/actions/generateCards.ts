@@ -787,6 +787,189 @@ interface PageChunk {
   quota: number;
 }
 
+interface DocenteTopic {
+  titulo: string;
+  grupo: string;
+  pagina: number;
+  importancia: number;
+  preguntas: number;
+}
+
+const DOCENTE_PLAN_TIMEOUT_MS = 25000;
+const DOCENTE_PLAN_MAX_PAGES = 80;
+
+/**
+ * Plan de temas del examen docente: UNA llamada corta que lista los apartados de TODO el rango
+ * (con su página y su importancia). Las preguntas se reparten por apartados y no por páginas, para que
+ * un tema que ocupa muchas páginas no se quede con medio examen. Vale para cualquier documento.
+ * Si algo falla devuelve null y se usa el reparto por páginas de siempre.
+ */
+async function planDocenteTopics(
+  ai: GoogleGenAI,
+  source: { pdfBase64?: string; text?: string },
+  startPage: number,
+  finalPage: number,
+  ctx: { clock: GenerationClock; metrics: GenerationMetrics; label: string }
+): Promise<Omit<DocenteTopic, 'preguntas'>[] | null> {
+  try {
+    const totalPages = finalPage - startPage + 1;
+    if (totalPages < 2 || totalPages > DOCENTE_PLAN_MAX_PAGES) return null;
+    // En PDF se envía solo el rango recortado: su página 1 es la página startPage del documento original
+    const isPdf = Boolean(source.pdfBase64);
+    const minPage = isPdf ? 1 : startPage;
+    const maxPage = isPdf ? totalPages : finalPage;
+    const prompt = `${isPdf ? `El archivo adjunto tiene ${totalPages} páginas.` : `Este documento va de la página ${startPage} a la ${finalPage}.`} Haz la lista, en orden, de sus apartados o temas que se pueden evaluar en un examen (entre 3 y 25).
+Para cada uno devuelve:
+- "titulo": nombre corto, con las palabras del documento.
+- "grupo": el tema grande o capítulo al que pertenece (por ejemplo, varios apartados sobre la misma sustancia, etapa o época comparten grupo).
+- "pagina": número de la página ${isPdf ? 'del archivo' : ''} donde empieza (entre ${minPage} y ${maxPage}).
+- "importancia": 3 si es una idea central del documento, 2 si es normal, 1 si es un detalle secundario.
+Junta en un solo tema los subapartados muy pequeños. Una tabla o lista larga no es un tema aparte: va con el apartado al que pertenece. No incluyas índice, presentación, bibliografía, ejercicios ni preguntas de repaso.
+Responde SOLO con JSON: {"temas":[{"titulo":"...","grupo":"...","pagina":1,"importancia":2}]}`;
+    const contents: GeminiGenerateRequest['contents'] = source.pdfBase64
+      ? [{ inlineData: { data: source.pdfBase64, mimeType: 'application/pdf' } }, { text: prompt }]
+      : [{ text: `${prompt}\n\n--- DOCUMENTO ---\n${(source.text || '').slice(0, 250000)}` }];
+    const timeoutMs = Math.min(DOCENTE_PLAN_TIMEOUT_MS, ctx.clock.remainingCallWindowMs());
+    if (timeoutMs < 5000) return null;
+    ctx.metrics.calls++;
+    // Llamada directa (no callGeminiJson, que convierte la respuesta al formato de tarjetas y perdería "temas")
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents,
+          config: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 4096,
+            abortSignal: signal,
+          },
+        }),
+      timeoutMs
+    );
+    let text = (response.text || '').trim();
+    text = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    type RawTopic = { titulo?: unknown; grupo?: unknown; pagina?: unknown; importancia?: unknown } | null;
+    const raw = (JSON.parse(text) as { temas?: unknown } | null)?.temas;
+    if (!Array.isArray(raw)) {
+      console.log(`[Plan de temas] Respuesta sin lista de temas (${ctx.label}).`);
+      return null;
+    }
+    const toDocPage = (p: unknown) => {
+      const n = Math.round(Number(p) || minPage);
+      const clamped = Math.min(maxPage, Math.max(minPage, n));
+      return isPdf ? clamped + startPage - 1 : clamped;
+    };
+    const topics = (raw as RawTopic[])
+      .map((t) => ({
+        titulo: String(t?.titulo || '').trim().slice(0, 120),
+        grupo: String(t?.grupo || t?.titulo || '').trim().toLowerCase().slice(0, 120),
+        pagina: toDocPage(t?.pagina),
+        importancia: Math.min(3, Math.max(1, Math.round(Number(t?.importancia) || 2))),
+      }))
+      .filter((t: { titulo: string }) => t.titulo.length > 0)
+      .sort((a: { pagina: number }, b: { pagina: number }) => a.pagina - b.pagina)
+      .slice(0, 30);
+    return topics.length >= 2 ? topics : null;
+  } catch (err) {
+    console.warn('[Plan de temas] No se pudo hacer el plan (se reparte por páginas):', err);
+    return null;
+  }
+}
+
+/** Reparte N preguntas entre los temas: primero una por tema (los más importantes si no llegan), luego por importancia. */
+function allocateDocenteQuestions(
+  topics: Omit<DocenteTopic, 'preguntas'>[],
+  target: number
+): DocenteTopic[] {
+  const result: DocenteTopic[] = topics.map((t) => ({ ...t, preguntas: 0 }));
+  const n = result.length;
+  if (n === 0 || target <= 0) return [];
+  if (target <= n) {
+    // Primero un apartado de cada tema grande (grupo), por rondas; así un tema con muchos apartados
+    // (por ejemplo, varios sobre la fibra) no se lleva medio examen cuando hay pocas preguntas.
+    const groupOrder: string[] = [];
+    const byGroup = new Map<string, number[]>();
+    result.forEach((t, i) => {
+      const g = t.grupo || t.titulo;
+      if (!byGroup.has(g)) {
+        byGroup.set(g, []);
+        groupOrder.push(g);
+      }
+      byGroup.get(g)!.push(i);
+    });
+    for (const g of groupOrder) {
+      byGroup.get(g)!.sort((x, y) => result[y].importancia - result[x].importancia || x - y);
+    }
+    let need = target;
+    let round = 0;
+    while (need > 0) {
+      const candidates = groupOrder
+        .map((g) => byGroup.get(g)![round])
+        .filter((i): i is number => typeof i === 'number');
+      if (candidates.length === 0) break;
+      if (candidates.length <= need) {
+        candidates.forEach((i) => (result[i].preguntas = 1));
+        need -= candidates.length;
+      } else {
+        for (const level of [3, 2, 1]) {
+          if (need <= 0) break;
+          const idx = candidates.filter((i) => result[i].importancia === level);
+          if (idx.length <= need) {
+            idx.forEach((i) => (result[i].preguntas = 1));
+            need -= idx.length;
+          } else {
+            // Repartidos por todo el documento, no los primeros
+            for (let k = 0; k < need; k++) {
+              result[idx[Math.floor(((k + 0.5) * idx.length) / need)]].preguntas = 1;
+            }
+            need = 0;
+          }
+        }
+      }
+      round++;
+    }
+  } else {
+    result.forEach((t) => (t.preguntas = 1));
+    const remaining = target - n;
+    // Reparto proporcional a la importancia (restos mayores); en empate, repartido por todo el documento
+    const totalWeight = result.reduce((sum, t) => sum + t.importancia, 0);
+    const shares = result.map((t, i) => {
+      const ideal = (remaining * t.importancia) / totalWeight;
+      return { i, base: Math.floor(ideal), rest: ideal - Math.floor(ideal), spread: (i * 0.618034) % 1 };
+    });
+    shares.forEach((sh) => (result[sh.i].preguntas += sh.base));
+    let left = remaining - shares.reduce((sum, sh) => sum + sh.base, 0);
+    const order = [...shares].sort((x, y) => y.rest - x.rest || x.spread - y.spread);
+    for (const sh of order) {
+      if (left <= 0) break;
+      result[sh.i].preguntas++;
+      left--;
+    }
+  }
+  return result.filter((t) => t.preguntas > 0);
+}
+
+/** Texto para el bloque: qué temas le tocan y cuántas preguntas de cada uno. */
+function docenteTopicPlanNote(topics: DocenteTopic[]): string {
+  if (!topics || topics.length === 0) return '';
+  const list = topics
+    .map((t) => `«${t.titulo}» (pág. ${t.pagina}): ${t.preguntas} ${t.preguntas === 1 ? 'pregunta' : 'preguntas'}`)
+    .join('; ');
+  return ` PLAN DEL EXAMEN PARA ESTE BLOQUE (hecho a partir de todo el documento): ${list}. Haz las preguntas sobre esos temas y en ese número; las preguntas de reserva que se piden de más, cada una en un tema distinto de la lista. No preguntes de otros temas del bloque.`;
+}
+
+/** Asigna cada tema al bloque que contiene su página de inicio. */
+function mapTopicsToChunks(chunks: PageChunk[], topics: DocenteTopic[]): Map<number, DocenteTopic[]> {
+  const byChunk = new Map<number, DocenteTopic[]>();
+  for (const t of topics) {
+    const c = chunks.find((ch) => t.pagina >= ch.startPage && t.pagina <= ch.endPage) || chunks[chunks.length - 1];
+    if (!byChunk.has(c.chunkIndex)) byChunk.set(c.chunkIndex, []);
+    byChunk.get(c.chunkIndex)!.push(t);
+  }
+  return byChunk;
+}
+
 /**
  * MOTOR DE CHUNKING Y BATCHING MATEMÁTICO:
  * Divide un rango de páginas en segmentos equilibrados (chunks) y distribuye proporcionalmente
@@ -3158,6 +3341,25 @@ Devuelve un objeto JSON estructurado con:
           `[Motor Chunking PDF - Modo Docente] Dividiendo rango págs ${startPage}-${finalPage} en ${chunks.length} bloques. Meta total: ${targetCount} tarjetas.`
         );
 
+        // Plan de temas de todo el rango (reparto por apartados, no por páginas)
+        let docentePlanByChunk: Map<number, DocenteTopic[]> | null = null;
+        {
+          const planTopics = await planDocenteTopics(ai, { pdfBase64: await slicePdfPageRange(srcDoc, startPage, finalPage) }, startPage, finalPage, {
+            clock,
+            metrics,
+            label: 'PDF docente plan de temas',
+          });
+          if (planTopics) {
+            const allocated = allocateDocenteQuestions(planTopics, targetCount);
+            docentePlanByChunk = mapTopicsToChunks(chunks, allocated);
+            console.log(
+              `[Plan de temas] ${planTopics.length} temas; reparto: ${allocated.map((t) => `${t.titulo} (p${t.pagina}) x${t.preguntas}`).join(' | ')}`
+            );
+          } else {
+            console.log('[Plan de temas] Sin plan: se reparte por páginas.');
+          }
+        }
+
         for (const chunk of chunks) {
           if (clock.remainingHardMs() <= 0) {
             docenteIncomplete = true;
@@ -3167,7 +3369,15 @@ Devuelve un objeto JSON estructurado con:
             break;
           }
           lastProcessedPage = chunk.endPage;
-          const currentChunkQuota = Math.max(1, chunk.quota + deficitCarryOver);
+          const chunkPlanTopics = docentePlanByChunk ? docentePlanByChunk.get(chunk.chunkIndex) || [] : null;
+          const chunkBaseQuota = chunkPlanTopics
+            ? chunkPlanTopics.reduce((sum, t) => sum + t.preguntas, 0)
+            : chunk.quota;
+          if (chunkPlanTopics && chunkBaseQuota + deficitCarryOver <= 0) {
+            console.log(`[Plan de temas] Bloque ${chunk.chunkIndex + 1}: sin temas asignados, se salta.`);
+            continue;
+          }
+          const currentChunkQuota = Math.max(1, chunkBaseQuota + deficitCarryOver);
           const requestChunkQuota = currentChunkQuota + 2;
           docenteQuotaByChunk.set(chunk.chunkIndex, currentChunkQuota);
           deficitCarryOver = 0;
@@ -3205,8 +3415,8 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
               : `Páginas ${chunk.startPage} a ${chunk.endPage}`;
 
           const chunkUserPrompt = isExhaustiveMode
-            ? `Analiza el bloque (${pageLabel}) del documento aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}`
-            : `Analiza el bloque (${pageLabel}) del documento adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula. Asegúrate de cubrir equilibradamente el contenido de todas las páginas del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}`;
+            ? `Analiza el bloque (${pageLabel}) del documento aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}${docenteTopicPlanNote(chunkPlanTopics || [])}`
+            : `Analiza el bloque (${pageLabel}) del documento adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula. Asegúrate de cubrir equilibradamente el contenido de todas las páginas del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}${docenteTopicPlanNote(chunkPlanTopics || [])}`;
 
           let chunkCandidateCards: GeneratedCard[] = [];
 
@@ -3972,6 +4182,25 @@ Devuelve un objeto JSON estructurado con:
           `[Motor Chunking DOCX - Modo Docente] Dividiendo rango págs virtuales ${startPage}-${finalPage} en ${chunks.length} bloques. Meta total: ${targetCount} tarjetas.`
         );
 
+        // Plan de temas de todo el rango (reparto por apartados, no por páginas)
+        let docentePlanByChunk: Map<number, DocenteTopic[]> | null = null;
+        {
+          const planTopics = await planDocenteTopics(ai, { text: wordPages.slice(startPage - 1, finalPage).map((p, idx) => `=== PÁGINA VIRTUAL ${startPage + idx} ===\n${p.text}`).join('\n\n') }, startPage, finalPage, {
+            clock,
+            metrics,
+            label: 'DOCX docente plan de temas',
+          });
+          if (planTopics) {
+            const allocated = allocateDocenteQuestions(planTopics, targetCount);
+            docentePlanByChunk = mapTopicsToChunks(chunks, allocated);
+            console.log(
+              `[Plan de temas] ${planTopics.length} temas; reparto: ${allocated.map((t) => `${t.titulo} (p${t.pagina}) x${t.preguntas}`).join(' | ')}`
+            );
+          } else {
+            console.log('[Plan de temas] Sin plan: se reparte por páginas.');
+          }
+        }
+
         for (const chunk of chunks) {
           if (clock.remainingHardMs() <= 0) {
             docenteIncomplete = true;
@@ -3981,7 +4210,15 @@ Devuelve un objeto JSON estructurado con:
             break;
           }
           lastProcessedPage = chunk.endPage;
-          const currentChunkQuota = Math.max(1, chunk.quota + deficitCarryOver);
+          const chunkPlanTopics = docentePlanByChunk ? docentePlanByChunk.get(chunk.chunkIndex) || [] : null;
+          const chunkBaseQuota = chunkPlanTopics
+            ? chunkPlanTopics.reduce((sum, t) => sum + t.preguntas, 0)
+            : chunk.quota;
+          if (chunkPlanTopics && chunkBaseQuota + deficitCarryOver <= 0) {
+            console.log(`[Plan de temas] Bloque ${chunk.chunkIndex + 1}: sin temas asignados, se salta.`);
+            continue;
+          }
+          const currentChunkQuota = Math.max(1, chunkBaseQuota + deficitCarryOver);
           const requestChunkQuota = currentChunkQuota + 2;
           docenteQuotaByChunk.set(chunk.chunkIndex, currentChunkQuota);
           deficitCarryOver = 0;
@@ -4026,11 +4263,11 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de este bloqu
               : '';
 
           const chunkUserPrompt = isExhaustiveMode
-            ? `Analiza el bloque (${pageLabel}) del documento Word aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. ${imageNotice}Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato de evaluación: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}
+            ? `Analiza el bloque (${pageLabel}) del documento Word aplicando la DIRECTIVA DE COBERTURA Y CALIDAD (cuota asignada: exactamente ${requestChunkQuota} tarjetas). Desglosa en "inventario_factual" los hechos del bloque y genera las preguntas en "cards". Aplica la DIRECTIVA DE MODO DOCENTE / DIDÁCTICO para crear ejercicios prácticos de evaluación sin metadatos de aula. ${imageNotice}Evalúa excepciones, contrastes conceptuales y análisis relacional de tablas según EXHAUSTIVE_TABLES_DIRECTIVE a lo largo del bloque. Formato de evaluación: "${docenteFormat}".${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}${docenteTopicPlanNote(chunkPlanTopics || [])}
  
 --- TEXTO DEL BLOQUE (${pageLabel}) ---
 ${chunkText}`
-            : `Analiza el bloque (${pageLabel}) del documento Word adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula.${imageNotice} Asegúrate de cubrir equilibradamente el contenido de todas las páginas virtuales del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}
+            : `Analiza el bloque (${pageLabel}) del documento Word adjunto desglosando en "inventario_factual" y extrayendo exactamente ${requestChunkQuota} preguntas en "cards" con formato de evaluación docente "${docenteFormat}". Aplica el Modo Docente / Didáctico: preguntas prácticas de examen sin metadatos de aula.${imageNotice} Asegúrate de cubrir equilibradamente el contenido de todas las páginas virtuales del bloque.${docenteFormatReminder(docenteFormat, targetAudience)}${docenteAlreadyAskedNote(tarjetasAcumuladas)}${docenteTopicPlanNote(chunkPlanTopics || [])}
 
 --- TEXTO DEL BLOQUE (${pageLabel}) ---
 ${chunkText}`;
