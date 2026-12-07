@@ -1586,7 +1586,7 @@ Explicación: ${explicacion}`,
 const TRUE_FALSE_GIVEAWAY_WORDS = new Set([
   'no', 'ni', 'nunca', 'jamas', 'siempre', 'solo', 'solamente', 'unicamente', 'exclusivamente',
   'unico', 'unica', 'unicos', 'unicas', 'todos', 'todas', 'ninguno', 'ninguna', 'ningun', 'nadie', 'nada', 'perfectamente', 'totalmente',
-  'completamente', 'absolutamente', 'not', 'never', 'always', 'only', 'none', 'nobody', 'perfectly',
+  'completamente', 'absolutamente', 'total', 'totales', 'cualquier', 'cualquiera', 'not', 'never', 'always', 'only', 'none', 'nobody', 'perfectly',
   'completely', 'entirely',
 ]);
 
@@ -1635,7 +1635,7 @@ async function fixGiveawayFalseStatements(
     const lang = opts.language || 'es';
     const prompt = `Estas afirmaciones FALSAS de un examen de Verdadero/Falso se delatan solas porque llevan una negación o una palabra absoluta ("no", "nunca", "siempre", "solo", "todos", "perfectamente", "totalmente"...): un alumno acierta sin saber el tema.
 Reescribe cada una para que SIGA SIENDO FALSA, pero cambiando un único dato verificable (una cifra, una etapa, una causa, un efecto, quién hace qué o un término) por otro creíble del mismo tipo.
-REGLAS: la nueva afirmación NO puede contener ninguna de estas palabras: no, ni, nunca, jamás, siempre, solo, sólo, solamente, únicamente, exclusivamente, todos, todas, ninguno, ninguna, nadie, nada, perfectamente, totalmente, completamente, absolutamente. Debe sonar tan segura como una verdadera, con el mismo tono, longitud y vocabulario sencillo que la original. No cambies de tema.
+REGLAS: la nueva afirmación NO puede contener ninguna de estas palabras: no, ni, nunca, jamás, siempre, solo, sólo, solamente, únicamente, exclusivamente, todos, todas, ninguno, ninguna, nadie, nada, total, cualquier, perfectamente, totalmente, completamente, absolutamente. El dato cambiado debe hacerla claramente falsa según el texto (que un profesor no pueda discutir que en el fondo es cierta). Debe sonar tan segura como una verdadera, con el mismo tono, longitud y vocabulario sencillo que la original. No cambies de tema.
 Para cada una devuelve "id", "afirmacion_falsa" (la nueva) y "explicacion" (breve: por qué es falsa y cuál es la versión correcta).
 Escribe todo en el idioma con código "${lang}".
 Responde SOLO con JSON: {"items":[{"id":1,"afirmacion_falsa":"...","explicacion":"..."}]}
@@ -1729,7 +1729,8 @@ function multipleChoiceGiveaway(parts: { question: string; options: string[]; co
   if (!hasTrueFalseGiveaway(correct) && wrong.some((w) => hasTrueFalseGiveaway(w))) return 'absolutos';
   const maxWrong = Math.max(...wrong.map((w) => w.length));
   const avgWrong = wrong.reduce((a, w) => a + w.length, 0) / 3;
-  if (correct.length >= 40 && correct.length >= avgWrong * 1.45 && correct.length - maxWrong >= 25) return 'longitud';
+  // La correcta es la más larga con diferencia (ni siquiera la incorrecta más larga se le acerca)
+  if (correct.length >= 40 && correct.length >= avgWrong * 1.35 && correct.length - maxWrong >= 10) return 'longitud';
   const q = contentWords(parts.question);
   const overlap = (t: string) => [...contentWords(t)].filter((w) => q.has(w)).length;
   if (overlap(correct) >= 2 && wrong.every((w) => overlap(w) === 0)) return 'eco';
@@ -1786,7 +1787,8 @@ REGLAS para cada opción incorrecta nueva:
 - Debe ser claramente incorrecta para quien conoce el tema (cambia un dato, una causa, un efecto, una etapa o un concepto vecino del mismo campo), pero creíble para quien no lo conoce.
 - Misma longitud, nivel de detalle, estructura gramatical y tono que la correcta (aproximadamente el mismo número de palabras).
 - Si la correcta usa palabras del enunciado, las incorrectas también deben usar alguna de forma natural.
-- PROHIBIDO usar: solo, sólo, solamente, únicamente, exclusivamente, exclusivo, exclusiva, siempre, nunca, jamás, todos, todas, ninguno, ninguna, nadie, nada, totalmente, completamente, absolutamente, perfectamente, ni, no.
+- PROHIBIDO usar: solo, sólo, solamente, únicamente, exclusivamente, exclusivo, exclusiva, siempre, nunca, jamás, todos, todas, ninguno, ninguna, nadie, nada, total, cualquier, totalmente, completamente, absolutamente, perfectamente, ni, no.
+- Nada de opciones absurdas o de broma: cada incorrecta debe ser algo que un alumno que no ha estudiado podría creer.
 - Las 3 incorrectas deben ser distintas entre sí y distintas de la correcta. Nada de "todas las anteriores" ni referencias a letras.
 Escribe todo en el idioma con código "${lang}".
 Responde SOLO con JSON: {"items":[{"id":1,"incorrectas":["...","...","..."]}]}
