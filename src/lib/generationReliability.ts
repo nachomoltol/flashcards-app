@@ -64,10 +64,13 @@ export interface GenerationMetrics {
   truncations: number;
   failedCalls: number;
   blocked: number;
+  /** Tokens que cobra la IA (entrada y salida), sumando todas las llamadas de la generación */
+  inputTokens: number;
+  outputTokens: number;
 }
 
 export function createGenerationMetrics(): GenerationMetrics {
-  return { calls: 0, retries: 0, timeouts: 0, truncations: 0, failedCalls: 0, blocked: 0 };
+  return { calls: 0, retries: 0, timeouts: 0, truncations: 0, failedCalls: 0, blocked: 0, inputTokens: 0, outputTokens: 0 };
 }
 
 export type GeminiFailureKind = 'timeout' | 'transient' | 'truncated' | 'bad_json' | 'fatal';

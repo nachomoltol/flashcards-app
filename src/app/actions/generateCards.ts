@@ -847,6 +847,7 @@ Responde SOLO con JSON: {"temas":[{"titulo":"...","grupo":"...","pagina":1,"impo
         }),
       timeoutMs
     );
+    addTokenUsage(ctx.metrics, response);
     let text = (response.text || '').trim();
     text = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     type RawTopic = { titulo?: unknown; grupo?: unknown; pagina?: unknown; importancia?: unknown } | null;
@@ -1944,6 +1945,7 @@ async function callGeminiJson(
         callWindow
       );
 
+      addTokenUsage(opts.metrics, response);
       const finishReason = String(response.candidates?.[0]?.finishReason || '');
       if (response.promptFeedback?.blockReason || BLOCKED_FINISH_REASONS.has(finishReason)) {
         opts.metrics.blocked++;
@@ -2057,6 +2059,17 @@ async function callGeminiRaw(
 }
 
 /** Registro de una línea por generación para Vercel (sin datos personales). */
+/** Suma los tokens de una respuesta de Gemini a las métricas de la generación (para saber el coste real). */
+function addTokenUsage(
+  metrics: GenerationMetrics,
+  response: { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } }
+): void {
+  const u = response?.usageMetadata;
+  if (!u) return;
+  metrics.inputTokens += u.promptTokenCount || 0;
+  metrics.outputTokens += (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
+}
+
 function logGenerationMetrics(entry: Record<string, unknown>): void {
   try {
     console.log(`[GEN_METRICS] ${JSON.stringify(entry)}`);
