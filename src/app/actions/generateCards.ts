@@ -353,7 +353,7 @@ const DOCENTE_TABLE_NOTES_REMINDER =
 function docenteAudienceReminder(targetAudience: TargetAudience): string {
   if (targetAudience === '9-11_years' || targetAudience === '12-14_years') {
     const edad = targetAudience === '9-11_years' ? '9 a 11' : '12 a 14';
-    return ` QUÉ PREGUNTAR A ${edad} AÑOS: si el texto es de nivel más alto, elige hechos concretos, ejemplos, etapas y situaciones de la vida diaria; deja fuera teorías, modelos, autores y nombres técnicos de escuelas o clasificaciones. No pidas cifras de tablas, porcentajes, rangos ni cantidades exactas para memorizar: si un dato numérico es importante, pregúntalo como idea (por ejemplo, «más que», «la mayor parte», «poco»). LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: si el texto fuente es de un nivel más alto que esa edad, adáptalo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «evaporación» → «cuando el agua se convierte en vapor por el calor»; «absolutismo» → «cuando el rey tenía todo el poder»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.`;
+    return ` QUÉ PREGUNTAR A ${edad} AÑOS: si el texto es de nivel más alto, elige hechos concretos, ejemplos, etapas y situaciones de la vida diaria; deja fuera teorías, modelos, autores y nombres técnicos de escuelas o clasificaciones. No pidas cifras de tablas, porcentajes, rangos ni cantidades exactas para memorizar: si un dato numérico es importante, pregúntalo como idea (por ejemplo, «más que», «la mayor parte», «poco»). LENGUAJE PARA ${edad} AÑOS EN ENUNCIADOS, OPCIONES Y SOLUCIONES: si el texto fuente es de un nivel más alto que esa edad, adáptalo. Antes de emitir cada tarjeta, relee enunciado, opciones y solución y sustituye cada palabra técnica que un alumno de ${edad} años no conozca por una explicación sencilla (por ejemplo: «evaporación» → «cuando el agua se convierte en vapor por el calor»; «absolutismo» → «cuando el rey tenía todo el poder»). No pongas la palabra técnica entre paréntesis detrás de la explicación. Si un concepto no se puede explicar a esa edad sin tecnicismos, no lo preguntes y elige otro.${targetAudience === '9-11_years' ? ` RESPUESTAS A ${edad} AÑOS: lo que el alumno tiene que escribir o elegir (la palabra del hueco, la respuesta corta o la opción correcta) debe ser una palabra corriente que un alumno de esa edad usa o entiende (por ejemplo «boca», «energía», «leche», «la mitad», «el rey»), nunca un nombre técnico, científico o en latín, aunque el texto lo use. Si el dato importante es un nombre técnico, pregunta por lo que hace o para qué sirve, con palabras corrientes.` : ` RESPUESTAS A ${edad} AÑOS: la respuesta puede ser un término de clase de esa edad (por ejemplo «fotosíntesis», «célula»), pero no un nombre muy especializado, en latín o propio de la universidad.`}`;
   }
   return '';
 }
@@ -847,6 +847,7 @@ Responde SOLO con JSON: {"temas":[{"titulo":"...","grupo":"...","pagina":1,"impo
         }),
       timeoutMs
     );
+    addTokenUsage(ctx.metrics, response);
     let text = (response.text || '').trim();
     text = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     type RawTopic = { titulo?: unknown; grupo?: unknown; pagina?: unknown; importancia?: unknown } | null;
@@ -1944,6 +1945,7 @@ async function callGeminiJson(
         callWindow
       );
 
+      addTokenUsage(opts.metrics, response);
       const finishReason = String(response.candidates?.[0]?.finishReason || '');
       if (response.promptFeedback?.blockReason || BLOCKED_FINISH_REASONS.has(finishReason)) {
         opts.metrics.blocked++;
@@ -2057,6 +2059,17 @@ async function callGeminiRaw(
 }
 
 /** Registro de una línea por generación para Vercel (sin datos personales). */
+/** Suma los tokens de una respuesta de Gemini a las métricas de la generación (para saber el coste real). */
+function addTokenUsage(
+  metrics: GenerationMetrics,
+  response: { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } }
+): void {
+  const u = response?.usageMetadata;
+  if (!u) return;
+  metrics.inputTokens += u.promptTokenCount || 0;
+  metrics.outputTokens += (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
+}
+
 function logGenerationMetrics(entry: Record<string, unknown>): void {
   try {
     console.log(`[GEN_METRICS] ${JSON.stringify(entry)}`);
