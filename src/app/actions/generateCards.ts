@@ -789,6 +789,7 @@ interface PageChunk {
 
 interface DocenteTopic {
   titulo: string;
+  grupo: string;
   pagina: number;
   importancia: number;
   preguntas: number;
@@ -815,10 +816,11 @@ async function planDocenteTopics(
     const prompt = `Este documento va de la página ${startPage} a la ${finalPage}. Haz la lista, en orden, de sus apartados o temas que se pueden evaluar en un examen (entre 3 y 25).
 Para cada uno devuelve:
 - "titulo": nombre corto, con las palabras del documento.
+- "grupo": el tema grande o capítulo al que pertenece (por ejemplo, varios apartados sobre la misma sustancia, etapa o época comparten grupo).
 - "pagina": número de la página donde empieza (entre ${startPage} y ${finalPage}).
 - "importancia": 3 si es una idea central del documento, 2 si es normal, 1 si es un detalle secundario.
 Junta en un solo tema los subapartados muy pequeños. Una tabla o lista larga no es un tema aparte: va con el apartado al que pertenece. No incluyas índice, presentación, bibliografía, ejercicios ni preguntas de repaso.
-Responde SOLO con JSON: {"temas":[{"titulo":"...","pagina":1,"importancia":2}]}`;
+Responde SOLO con JSON: {"temas":[{"titulo":"...","grupo":"...","pagina":1,"importancia":2}]}`;
     const contents: any[] = source.pdfBase64
       ? [{ inlineData: { data: source.pdfBase64, mimeType: 'application/pdf' } }, { text: prompt }]
       : [{ text: `${prompt}\n\n--- DOCUMENTO ---\n${(source.text || '').slice(0, 250000)}` }];
@@ -837,6 +839,7 @@ Responde SOLO con JSON: {"temas":[{"titulo":"...","pagina":1,"importancia":2}]}`
     const topics = raw
       .map((t: any) => ({
         titulo: String(t?.titulo || '').trim().slice(0, 120),
+        grupo: String(t?.grupo || t?.titulo || '').trim().toLowerCase().slice(0, 120),
         pagina: Math.min(finalPage, Math.max(startPage, Math.round(Number(t?.pagina) || startPage))),
         importancia: Math.min(3, Math.max(1, Math.round(Number(t?.importancia) || 2))),
       }))
@@ -859,20 +862,48 @@ function allocateDocenteQuestions(
   const n = result.length;
   if (n === 0 || target <= 0) return [];
   if (target <= n) {
-    let need = target;
-    for (const level of [3, 2, 1]) {
-      if (need <= 0) break;
-      const idx = result.map((t, i) => (t.importancia === level ? i : -1)).filter((i) => i >= 0);
-      if (idx.length <= need) {
-        idx.forEach((i) => (result[i].preguntas = 1));
-        need -= idx.length;
-      } else {
-        // Elegir repartidos por todo el documento, no los primeros
-        for (let k = 0; k < need; k++) {
-          result[idx[Math.floor(((k + 0.5) * idx.length) / need)]].preguntas = 1;
-        }
-        need = 0;
+    // Primero un apartado de cada tema grande (grupo), por rondas; así un tema con muchos apartados
+    // (por ejemplo, varios sobre la fibra) no se lleva medio examen cuando hay pocas preguntas.
+    const groupOrder: string[] = [];
+    const byGroup = new Map<string, number[]>();
+    result.forEach((t, i) => {
+      const g = t.grupo || t.titulo;
+      if (!byGroup.has(g)) {
+        byGroup.set(g, []);
+        groupOrder.push(g);
       }
+      byGroup.get(g)!.push(i);
+    });
+    for (const g of groupOrder) {
+      byGroup.get(g)!.sort((x, y) => result[y].importancia - result[x].importancia || x - y);
+    }
+    let need = target;
+    let round = 0;
+    while (need > 0) {
+      const candidates = groupOrder
+        .map((g) => byGroup.get(g)![round])
+        .filter((i): i is number => typeof i === 'number');
+      if (candidates.length === 0) break;
+      if (candidates.length <= need) {
+        candidates.forEach((i) => (result[i].preguntas = 1));
+        need -= candidates.length;
+      } else {
+        for (const level of [3, 2, 1]) {
+          if (need <= 0) break;
+          const idx = candidates.filter((i) => result[i].importancia === level);
+          if (idx.length <= need) {
+            idx.forEach((i) => (result[i].preguntas = 1));
+            need -= idx.length;
+          } else {
+            // Repartidos por todo el documento, no los primeros
+            for (let k = 0; k < need; k++) {
+              result[idx[Math.floor(((k + 0.5) * idx.length) / need)]].preguntas = 1;
+            }
+            need = 0;
+          }
+        }
+      }
+      round++;
     }
   } else {
     result.forEach((t) => (t.preguntas = 1));
