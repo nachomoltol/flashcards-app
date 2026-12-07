@@ -24,6 +24,12 @@ export const ADMOB_CONFIG = {
   // iOS: ID oficial de producción en Google AdMob
   IOS_REWARDED_AD_UNIT_ID:
     process.env.NEXT_PUBLIC_ADMOB_IOS_REWARDED_ID || 'ca-app-pub-8525131609099761/1577605194',
+
+  // Intersticial "Repaso" (pausas durante el estudio, solo usuarios gratuitos)
+  INTERSTITIAL_AD_UNIT_ID: 'ca-app-pub-8525131609099761/5305054026',
+  IOS_INTERSTITIAL_AD_UNIT_ID: 'ca-app-pub-8525131609099761/7739645677',
+  TEST_INTERSTITIAL_AD_UNIT_ID: 'ca-app-pub-3940256099942544/1033173712',
+  IOS_TEST_INTERSTITIAL_AD_UNIT_ID: 'ca-app-pub-3940256099942544/4411468910',
 };
 
 export interface AdReward {
@@ -601,5 +607,105 @@ function emulateRewardedAdDialog(): Promise<ShowRewardedAdResult> {
         });
       });
     }
+  });
+}
+
+
+// ---------------------------------------------------------------------------
+// Intersticial de pausa durante el repaso
+// A diferencia del bonificado, NUNCA se emula: si no hay anuncio listo, no se muestra nada
+// y el usuario sigue estudiando sin bloqueo.
+// ---------------------------------------------------------------------------
+
+let isInterstitialReady = false;
+let isInterstitialLoading = false;
+
+function getEffectiveInterstitialAdUnitId(): { adId: string; isTesting: boolean } | null {
+  const isDev = process.env.NODE_ENV !== 'production';
+  const platform = detectPlatform();
+  if (platform.isNativeIOS) {
+    if (isDev) return { adId: ADMOB_CONFIG.IOS_TEST_INTERSTITIAL_AD_UNIT_ID, isTesting: true };
+    const adId = process.env.NEXT_PUBLIC_ADMOB_IOS_INTERSTITIAL_ID || ADMOB_CONFIG.IOS_INTERSTITIAL_AD_UNIT_ID;
+    return adId ? { adId, isTesting: false } : null;
+  }
+  if (isDev) return { adId: ADMOB_CONFIG.TEST_INTERSTITIAL_AD_UNIT_ID, isTesting: true };
+  return { adId: ADMOB_CONFIG.INTERSTITIAL_AD_UNIT_ID, isTesting: false };
+}
+
+/** true si la plataforma actual tiene bloque intersticial configurado (solo apps nativas). */
+export function isInterstitialSupported(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!detectPlatform().isNativeApp) return false;
+  return getEffectiveInterstitialAdUnitId() !== null;
+}
+
+export function isInterstitialAdReady(): boolean {
+  return isInterstitialReady;
+}
+
+/** Precarga en segundo plano el intersticial de pausa. Silencioso ante cualquier fallo. */
+export async function preloadInterstitialAd(): Promise<void> {
+  if (!isInterstitialSupported() || isInterstitialReady || isInterstitialLoading) return;
+  const AdMob = getCapacitorAdMobPlugin() || (await getAdMobPlugin());
+  if (!AdMob || typeof AdMob.prepareInterstitial !== 'function') return;
+  const ids = getEffectiveInterstitialAdUnitId();
+  if (!ids) return;
+
+  isInterstitialLoading = true;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    if (!isAdMobInitialized) {
+      const ok = await initializeAdMob();
+      if (!ok) return;
+    }
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Timeout al preparar el intersticial.')), 12000);
+    });
+    await Promise.race([AdMob.prepareInterstitial(ids), timeout]);
+    isInterstitialReady = true;
+  } catch (err) {
+    console.warn('[AdMob] No se pudo precargar el intersticial de repaso:', err);
+    isInterstitialReady = false;
+  } finally {
+    if (timer) clearTimeout(timer);
+    isInterstitialLoading = false;
+  }
+}
+
+/**
+ * Muestra el intersticial ya precargado. Resuelve true si se llegó a mostrar.
+ * Nunca bloquea: si algo falla, resuelve false enseguida.
+ */
+export async function showInterstitialAd(): Promise<boolean> {
+  if (!isInterstitialReady) return false;
+  const AdMob = getCapacitorAdMobPlugin();
+  if (!AdMob || typeof AdMob.showInterstitial !== 'function') return false;
+  isInterstitialReady = false;
+
+  return new Promise<boolean>((resolve) => {
+    let done = false;
+    let shown = false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handles: Promise<any>[] = [];
+    const finish = (result: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(safety);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      handles.forEach((h) => h?.then?.((l: any) => l?.remove?.()).catch?.(() => {}));
+      preloadInterstitialAd().catch(() => {});
+      resolve(result);
+    };
+    // Red de seguridad: si el SDK no avisa del cierre, no dejar la pantalla de pausa colgada.
+    const safety = setTimeout(() => finish(shown), 90000);
+
+    handles.push(AdMob.addListener('interstitialAdShowed', () => { shown = true; }));
+    handles.push(AdMob.addListener('interstitialAdDismissed', () => finish(true)));
+    handles.push(AdMob.addListener('interstitialAdFailedToShow', () => finish(false)));
+
+    Promise.resolve(AdMob.showInterstitial()).catch((err: unknown) => {
+      console.warn('[AdMob] Fallo al mostrar el intersticial de repaso:', err);
+      finish(false);
+    });
   });
 }

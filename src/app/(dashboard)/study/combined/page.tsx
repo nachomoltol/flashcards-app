@@ -1,5 +1,6 @@
 'use client';
 
+import { useStudyAdBreak } from '@/hooks/useStudyAdBreak';
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -47,6 +48,7 @@ function CombinedStudyContent() {
 
   const [queue, setQueue] = useState<CardRow[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
+  useStudyAdBreak(currentIndex);
   const [isAnswerRevealed, setIsAnswerRevealed] = useState(false);
   const [sessionReviews, setSessionReviews] = useState<{ rating: FSRSRating; cardId: string }[]>([]);
   const [isInitialized, setIsInitialized] = useState(false);

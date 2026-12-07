@@ -1,5 +1,6 @@
 'use client';
 
+import { useStudyAdBreak } from '@/hooks/useStudyAdBreak';
 import { use, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { Trash2, Edit3, X, Lightbulb, Camera, Image as ImageIcon, Loader2, HelpCircle, BookOpen, Calendar, ShieldCheck } from 'lucide-react';
@@ -33,6 +34,7 @@ export default function StudyPage({ params }: StudyPageProps) {
 
   const [queue, setQueue] = useState<CardRow[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
+  useStudyAdBreak(currentIndex);
   const [isAnswerRevealed, setIsAnswerRevealed] = useState(false);
   const [sessionReviews, setSessionReviews] = useState<{ rating: FSRSRating; cardId: string }[]>([]);
   const [isInitialized, setIsInitialized] = useState(false);
