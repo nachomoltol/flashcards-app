@@ -812,36 +812,59 @@ async function planDocenteTopics(
   ctx: { clock: GenerationClock; metrics: GenerationMetrics; label: string }
 ): Promise<Omit<DocenteTopic, 'preguntas'>[] | null> {
   try {
-    if (finalPage - startPage + 1 < 2 || finalPage - startPage + 1 > DOCENTE_PLAN_MAX_PAGES) return null;
-    const prompt = `Este documento va de la página ${startPage} a la ${finalPage}. Haz la lista, en orden, de sus apartados o temas que se pueden evaluar en un examen (entre 3 y 25).
+    const totalPages = finalPage - startPage + 1;
+    if (totalPages < 2 || totalPages > DOCENTE_PLAN_MAX_PAGES) return null;
+    // En PDF se envía solo el rango recortado: su página 1 es la página startPage del documento original
+    const isPdf = Boolean(source.pdfBase64);
+    const minPage = isPdf ? 1 : startPage;
+    const maxPage = isPdf ? totalPages : finalPage;
+    const prompt = `${isPdf ? `El archivo adjunto tiene ${totalPages} páginas.` : `Este documento va de la página ${startPage} a la ${finalPage}.`} Haz la lista, en orden, de sus apartados o temas que se pueden evaluar en un examen (entre 3 y 25).
 Para cada uno devuelve:
 - "titulo": nombre corto, con las palabras del documento.
 - "grupo": el tema grande o capítulo al que pertenece (por ejemplo, varios apartados sobre la misma sustancia, etapa o época comparten grupo).
-- "pagina": número de la página donde empieza (entre ${startPage} y ${finalPage}).
+- "pagina": número de la página ${isPdf ? 'del archivo' : ''} donde empieza (entre ${minPage} y ${maxPage}).
 - "importancia": 3 si es una idea central del documento, 2 si es normal, 1 si es un detalle secundario.
 Junta en un solo tema los subapartados muy pequeños. Una tabla o lista larga no es un tema aparte: va con el apartado al que pertenece. No incluyas índice, presentación, bibliografía, ejercicios ni preguntas de repaso.
 Responde SOLO con JSON: {"temas":[{"titulo":"...","grupo":"...","pagina":1,"importancia":2}]}`;
     const contents: GeminiGenerateRequest['contents'] = source.pdfBase64
       ? [{ inlineData: { data: source.pdfBase64, mimeType: 'application/pdf' } }, { text: prompt }]
       : [{ text: `${prompt}\n\n--- DOCUMENTO ---\n${(source.text || '').slice(0, 250000)}` }];
-    const call = await callGeminiJson(
-      ai,
-      {
-        model: GEMINI_MODEL,
-        contents,
-        config: { temperature: 0.1, responseMimeType: 'application/json' },
-      },
-      { clock: ctx.clock, metrics: ctx.metrics, timeoutMs: DOCENTE_PLAN_TIMEOUT_MS, label: ctx.label, allowRetry: false }
+    const timeoutMs = Math.min(DOCENTE_PLAN_TIMEOUT_MS, ctx.clock.remainingCallWindowMs());
+    if (timeoutMs < 5000) return null;
+    ctx.metrics.calls++;
+    // Llamada directa (no callGeminiJson, que convierte la respuesta al formato de tarjetas y perdería "temas")
+    const response = await runWithTimeout(
+      (signal) =>
+        ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents,
+          config: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            maxOutputTokens: 4096,
+            abortSignal: signal,
+          },
+        }),
+      timeoutMs
     );
-    if (!call.ok) return null;
+    let text = (response.text || '').trim();
+    text = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     type RawTopic = { titulo?: unknown; grupo?: unknown; pagina?: unknown; importancia?: unknown } | null;
-    const raw = (call.parsed as { temas?: unknown } | null)?.temas;
-    if (!Array.isArray(raw)) return null;
+    const raw = (JSON.parse(text) as { temas?: unknown } | null)?.temas;
+    if (!Array.isArray(raw)) {
+      console.log(`[Plan de temas] Respuesta sin lista de temas (${ctx.label}).`);
+      return null;
+    }
+    const toDocPage = (p: unknown) => {
+      const n = Math.round(Number(p) || minPage);
+      const clamped = Math.min(maxPage, Math.max(minPage, n));
+      return isPdf ? clamped + startPage - 1 : clamped;
+    };
     const topics = (raw as RawTopic[])
       .map((t) => ({
         titulo: String(t?.titulo || '').trim().slice(0, 120),
         grupo: String(t?.grupo || t?.titulo || '').trim().toLowerCase().slice(0, 120),
-        pagina: Math.min(finalPage, Math.max(startPage, Math.round(Number(t?.pagina) || startPage))),
+        pagina: toDocPage(t?.pagina),
         importancia: Math.min(3, Math.max(1, Math.round(Number(t?.importancia) || 2))),
       }))
       .filter((t: { titulo: string }) => t.titulo.length > 0)
