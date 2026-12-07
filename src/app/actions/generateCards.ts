@@ -821,7 +821,7 @@ Para cada uno devuelve:
 - "importancia": 3 si es una idea central del documento, 2 si es normal, 1 si es un detalle secundario.
 Junta en un solo tema los subapartados muy pequeños. Una tabla o lista larga no es un tema aparte: va con el apartado al que pertenece. No incluyas índice, presentación, bibliografía, ejercicios ni preguntas de repaso.
 Responde SOLO con JSON: {"temas":[{"titulo":"...","grupo":"...","pagina":1,"importancia":2}]}`;
-    const contents: any[] = source.pdfBase64
+    const contents: GeminiGenerateRequest['contents'] = source.pdfBase64
       ? [{ inlineData: { data: source.pdfBase64, mimeType: 'application/pdf' } }, { text: prompt }]
       : [{ text: `${prompt}\n\n--- DOCUMENTO ---\n${(source.text || '').slice(0, 250000)}` }];
     const call = await callGeminiJson(
@@ -834,10 +834,11 @@ Responde SOLO con JSON: {"temas":[{"titulo":"...","grupo":"...","pagina":1,"impo
       { clock: ctx.clock, metrics: ctx.metrics, timeoutMs: DOCENTE_PLAN_TIMEOUT_MS, label: ctx.label, allowRetry: false }
     );
     if (!call.ok) return null;
-    const raw = (call.parsed as any)?.temas;
+    type RawTopic = { titulo?: unknown; grupo?: unknown; pagina?: unknown; importancia?: unknown } | null;
+    const raw = (call.parsed as { temas?: unknown } | null)?.temas;
     if (!Array.isArray(raw)) return null;
-    const topics = raw
-      .map((t: any) => ({
+    const topics = (raw as RawTopic[])
+      .map((t) => ({
         titulo: String(t?.titulo || '').trim().slice(0, 120),
         grupo: String(t?.grupo || t?.titulo || '').trim().toLowerCase().slice(0, 120),
         pagina: Math.min(finalPage, Math.max(startPage, Math.round(Number(t?.pagina) || startPage))),
