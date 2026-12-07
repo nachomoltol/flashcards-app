@@ -577,6 +577,8 @@
     "all_included_hint": "All cards in this deck will be included automatically when you click \"Import to My Decks\"."
   },
   "study": {
+    "ad_break_title": "{count} cards done! Keep it up 💪",
+    "ad_break_subtitle": "Short break · Ad",
     "zero_inbox_badge": "Zero Inbox Reached!",
     "zero_inbox_title": "You completed all pending cards",
     "zero_inbox_desc": "Great work! You have no more pending reviews today for this deck. The FSRS algorithm saved your optimal retention dates.",

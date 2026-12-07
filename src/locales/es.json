@@ -576,6 +576,8 @@
     "all_included_hint": "Todas las tarjetas del mazo se incluirán automáticamente cuando hagas clic en \"Importar a mis Mazos\"."
   },
   "study": {
+    "ad_break_title": "¡Llevas {count} tarjetas! Sigue así 💪",
+    "ad_break_subtitle": "Pausa breve · Anuncio",
     "zero_inbox_badge": "¡Zero Inbox Alcanzado!",
     "zero_inbox_title": "Has completado todas las tarjetas pendientes",
     "zero_inbox_desc": "¡Excelente trabajo! No tienes más repasos pendientes por hoy en este mazo. El algoritmo FSRS ha guardado tus nuevas fechas de retención óptima.",
