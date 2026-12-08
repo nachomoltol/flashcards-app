@@ -349,12 +349,13 @@ export function orderDueReviewCardsBalanced<T extends FSRSCardInput>(
 }
 
 /**
- * Proporción adaptativa de repasos por cada tarjeta nueva:
- * - 1:1 en carga normal (< 20 repasos vencidos) para dar variedad real en sesiones cortas.
- * - 2:1 únicamente cuando hay un acumulado grande (>= 20 repasos vencidos).
+ * Repasos por cada tarjeta nueva: siempre 1 (una de repaso, una nueva), haya los repasos que haya.
  */
+// Decisión de producto (8/12/2026): siempre 1:1, también con muchos repasos acumulados,
+// para que el usuario siga viendo tarjetas nuevas en cada sesión.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function getBalancedReviewsPerNew(dueReviewsCount: number): number {
-  return dueReviewsCount >= 20 ? 2 : 1;
+  return 1;
 }
 
 /**
@@ -390,7 +391,7 @@ export function mixReviewsAndNewCards<T>(
 /**
  * Filtra las tarjetas elegibles hoy, mantiene prioridad a pasos cortos de aprendizaje/reaprendizaje,
  * evita el monopolio de un mismo grupo de repasos recientes, da variedad a las tarjetas nuevas
- * y construye una cola equilibrada (1:1 en carga normal, 2:1 si hay >= 20 repasos vencidos).
+ * y construye una cola equilibrada 1:1 (una de repaso por cada nueva).
  */
 export function sortStudyQueuePrioritizingReviews<
   T extends FSRSCardInput & { created_at?: string }
