@@ -367,7 +367,19 @@ function buildReorderedCard(
   correctOpt: { origKey: string; text: string }
 ): GeneratedCard {
   const { rawQuestion, cleanQuestion, backTrimmed, backLetterMatch, strictLetterRegex } = parsed;
-  const shuffledOptions = orderedOptions;
+  // Si solo algunas opciones terminan en punto, se quita a todas: un punto final solo en la
+  // correcta (o solo en las incorrectas) es una pista que delata la respuesta.
+  const endsWithDot = (t: string) => /\.\s*$/.test(t) && !/\.\.\.\s*$/.test(t);
+  const dotCount = orderedOptions.filter((o) => endsWithDot(o.text)).length;
+  const shuffledOptions =
+    dotCount > 0 && dotCount < orderedOptions.length
+      ? orderedOptions.map((o) => {
+          if (!endsWithDot(o.text)) return o;
+          const cleaned = { origKey: o.origKey, text: o.text.replace(/\.\s*$/, '') };
+          if (o === correctOpt) correctOpt = cleaned;
+          return cleaned;
+        })
+      : orderedOptions;
 
   // 4. Asignar las nuevas letras a, b, c, d y recalcular el índice de la opción correcta
   const letters = ['a', 'b', 'c', 'd', 'e', 'f'];
