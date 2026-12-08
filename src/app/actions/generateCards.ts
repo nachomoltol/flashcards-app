@@ -348,6 +348,10 @@ function docenteAlreadyAskedNote(cards: GeneratedCard[]): string {
   return ` PREGUNTAS YA HECHAS EN PARTES ANTERIORES DE ESTE EXAMEN (no vuelvas a preguntar esos conceptos ni sus temas; dedica este bloque a los apartados que aún no tienen pregunta): ${list}`;
 }
 
+/** Modos de estudio (teórico y práctico): un concepto, una tarjeta. Vale para cualquier materia. */
+const STUDY_ONE_CONCEPT_ONCE =
+  ' UN CONCEPTO, UNA TARJETA: no hagas dos tarjetas cuya respuesta sea el mismo concepto o dato (aunque cambies el caso o la redacción), ni repitas conceptos de la lista de ya evaluados. Las opciones incorrectas deben ser conceptos vecinos y creíbles de la misma materia, nunca opciones de otra disciplina o absurdas.';
+
 const DOCENTE_TABLE_NOTES_REMINDER =
   ' No preguntes por notas al pie, aclaraciones de cómo se ha hecho una tabla, categorías de una tabla ni datos de formato (por ejemplo, qué incluye una columna o en qué rango se agrupa una categoría): pregunta por el contenido que un alumno debe saber.';
 
@@ -1369,7 +1373,16 @@ function processGeneratedCards(
             }
           }
 
-          if (bestIdx !== correctIdx && maxScore > 0) {
+          // Solo se cambia la respuesta elegida por la IA si la justificación la descarta de forma expresa
+          // o ni siquiera menciona sus palabras clave (p. ej. «la planta» cuando la opción es «La planta del edificio»).
+          // Así una opción citada de pasada como contraste no sustituye a la correcta.
+          const contentWords = (text: string) => normalizeForMatch(text).split(' ').filter((w) => w.length > 3);
+          const chosenWords = contentWords(rawOpts[correctIdx]);
+          const chosenSupport = chosenWords.length
+            ? chosenWords.filter((w) => justNorm.includes(w)).length / chosenWords.length
+            : 0;
+          const chosenRejected = scores[correctIdx] < 0 || chosenSupport < 0.5;
+          if (bestIdx !== correctIdx && maxScore > 0 && chosenRejected) {
             correctIdx = bestIdx;
             card.correct_option_index = correctIdx;
           }
@@ -2218,6 +2231,61 @@ async function callGeminiRaw(
 
 /** Registro de una línea por generación para Vercel (sin datos personales). */
 /** Suma los tokens de una respuesta de Gemini a las métricas de la generación (para saber el coste real). */
+/**
+ * Pase de cobertura (modos teórico y práctico): segunda mirada a la misma página con la lista de lo que
+ * ya se ha preguntado, para crear tarjetas SOLO de lo explicado que aún no tenga ninguna.
+ * Así ninguna parte de la página queda sin preguntar aunque la primera pasada se quede corta.
+ * Nunca lanza: si falla o no queda tiempo, devuelve [] y se sigue con lo que había.
+ */
+async function fillPageCoverageGaps(
+  ai: GoogleGenAI,
+  opts: {
+    sourceParts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }>;
+    systemInstruction: string;
+    pageLabel: string;
+    alreadyAsked: Array<{ front?: string; question?: string }>;
+    modeInstruction: string;
+    clock: GenerationClock;
+    metrics: GenerationMetrics;
+    label: string;
+  }
+): Promise<GeneratedCard[]> {
+  try {
+    const asked = opts.alreadyAsked
+      .map((c) => (c.front || c.question || '').split('\n')[0].trim().slice(0, 220))
+      .filter(Boolean)
+      .map((t, i) => `${i + 1}. ${t}`)
+      .join('\n');
+    const prompt = `REVISIÓN DE COBERTURA DE LA ${opts.pageLabel.toUpperCase()}.
+Estas son las preguntas que YA existen (de esta página y de las anteriores):
+${asked || '(ninguna)'}
+
+Recorre el texto principal de la página párrafo a párrafo, de principio a fin (todas las columnas y también el último párrafo aunque siga en la página siguiente). Anota en "inventario_factual" SOLO lo explicado que todavía no tenga ninguna pregunta: apartados o subtítulos, definiciones, tipos o clasificaciones y cada una de sus variantes, funciones, características, causas, consecuencias y ejemplos con un dato propio. Genera en "cards" 1 tarjeta por cada uno.
+No repitas ni reformules nada de la lista. Si todo lo explicado ya tiene pregunta, devuelve "cards": []. No inventes datos que no estén en la página y no rellenes con detalles triviales.
+Clasifica la página en "page_classification" igual que en la primera pasada. ${opts.modeInstruction}`;
+    const call = await callGeminiJson(
+      ai,
+      {
+        model: GEMINI_MODEL,
+        contents: [...opts.sourceParts, { text: prompt }],
+        config: {
+          systemInstruction: opts.systemInstruction,
+          temperature: 0.15,
+          responseMimeType: 'application/json',
+          responseJsonSchema: unifiedExtractionSchema,
+        },
+      },
+      { clock: opts.clock, metrics: opts.metrics, timeoutMs: PAGE_CALL_TIMEOUT_MS, label: opts.label, allowRetry: false }
+    );
+    if (!call.ok) return [];
+    if (call.parsed.pageClassification === 'review_or_case_exercises') return [];
+    return call.parsed.cards || [];
+  } catch (err) {
+    console.warn(`[Cobertura] ${opts.label}: no se pudo revisar la cobertura:`, err);
+    return [];
+  }
+}
+
 function addTokenUsage(
   metrics: GenerationMetrics,
   response: { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } }
@@ -3855,27 +3923,27 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de esta pági
 - Analiza la página y desglosa en "inventario_factual" absolutamente todas sus definiciones, clasificaciones vertebrales, mecanismos causa-efecto, cifras, porcentajes, cálculos, sinónimos técnicos y datos relevantes de tablas y pies de imagen.
 - META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): Tu objetivo es extraer entre 22 y 25 tarjetas sustanciales: vacía primero al 100% todo el TEXTO PRINCIPAL párrafo por párrafo (sin omitir nada de lo que incluye el modo estándar más todos los detalles finos del texto) y, SUMADO A ELLO, sácale punta con sentido práctico y de estudio a todas las tablas/cuadros y pies de imagen o recuadros relevantes de la página. Si la página tiene muy poco contenido real, detente al agotar los hechos legítimos o marca el resto como relevance_tier: 'C_trivial_filler'.
 - Genera en "cards" tarjetas de alta precisión evaluando todos los hechos catalogados y respetando las exclusiones de páginas de ejercicios/repaso.`
-            : `\n\n🎯 ENFOQUE TRONCAL EQUILIBRADO (MODO NORMAL: 8 A 12 TARJETAS):
-- Analiza la página y desglosa en "inventario_factual" sus conceptos vertebrales, definiciones, funciones y mecanismos clave del texto principal.
-- META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): Tu objetivo es extraer entre 8 y 12 tarjetas sustanciales cubriendo exhaustivamente todo el texto principal y sus conceptos clave sin omitir nada importante, pero evitando duplicar hechos entre texto y cuadros resumen y sin despiezar subfilas secundarias de tablas. Si la página tiene poco texto real, detente al agotar los hechos legítimos o marca el resto como relevance_tier: 'C_trivial_filler'.
-- Genera en "cards" tarjetas de alta precisión evaluando los hechos troncales catalogados, de forma proporcional al contenido real de la página y respetando estrictamente las exclusiones.`;
+            : `\n\n🎯 COBERTURA COMPLETA DE LA PÁGINA (MODO NORMAL):
+- Recorre el texto principal párrafo a párrafo, de principio a fin (todas las columnas, y también el último párrafo aunque continúe en la página siguiente), y desglosa en "inventario_factual" TODO lo que se explica: cada apartado o subtítulo, cada definición, cada tipo o clasificación con sus variantes, cada función, causa, consecuencia o característica, y cada ejemplo que aporte un dato propio.
+- META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): 1 tarjeta por cada elemento del inventario. No hay un número fijo: una página densa puede dar 15 o más tarjetas y una con poco texto solo 3 o 4. No te detengas en un número redondo: el estudiante debe tener la tranquilidad de que nada de lo explicado en la página queda sin preguntar. Evita duplicar hechos entre texto y cuadros resumen y no despieces subfilas secundarias de tablas. Si la página tiene poco texto real, no rellenes: marca lo trivial como relevance_tier: 'C_trivial_filler'.
+- Antes de responder, comprueba que cada párrafo y cada subtítulo del texto principal tiene al menos una tarjeta; si falta alguno, añádela.`;
 
           const currentPageSystemPrompt = `${singlePageSystemPrompt}${historyDirective}${exhaustiveQuotaMandate}`;
 
           const practicalInstruction = isPracticalMode
             ? `ENFOQUE OBLIGATORIO: MODO PRÁCTICO Y SITUACIONAL (PROBLEM-BASED LEARNING).
-Transforma cada concepto o hecho identificado en "inventario_factual" en un supuesto del mundo real, escenario de toma de decisiones o problema aplicado. Queda terminantemente PROHIBIDO formular preguntas teóricas directas o definiciones de manual, y queda prohibido omitir conceptos sustanciales del inventario.`
-            : `Extrae todos los conceptos clave, datos precisos, normativas o hechos únicos posibles basándote en el inventario_factual.`;
+Transforma cada concepto o hecho identificado en "inventario_factual" en un supuesto aplicado: el caso debe dar pistas concretas (lo que se observa, se mide, se elige o sucede) y la pregunta debe obligar a USAR el concepto para identificar, decidir, predecir o explicar algo. PROHIBIDO el caso decorativo: si quitas el personaje y la pregunta sigue siendo «¿qué es / qué define X?», no es práctica; reformúlala (por ejemplo, describe las características de algo y pregunta qué es, o plantea una situación y pregunta qué ocurrirá o qué conviene hacer). La respuesta correcta no debe copiar la definición del libro. Usa contextos propios de la materia del documento. La pregunta debe entenderse sola: no hables de «este movimiento», «este concepto» o «este elemento» si el caso no lo nombra ni lo describe. La respuesta correcta debe encajar exactamente con los datos del caso, sin opciones dobles del tipo «A o B» que contradigan lo descrito. No omitas conceptos sustanciales del inventario.${STUDY_ONE_CONCEPT_ONCE}`
+            : `Extrae todos los conceptos clave, datos precisos, normativas o hechos únicos posibles basándote en el inventario_factual.${STUDY_ONE_CONCEPT_ONCE}`;
 
           const pageClassificationInstruction = isExhaustiveMode
             ? `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
 - "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. En Modo Exhaustivo, no te limites a 1 o 2 tarjetas: extrae entre 6 y 12 tarjetas sustanciales con sentido práctico y de estudio (comparaciones por condición/grupo, extremos superiores e inferiores más relevantes, patrones generales y notas al pie sustanciales).
-- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro.`
+- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`
             : `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
 - "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. Si es catálogo masivo, extrae como máximo 1 o 2 tarjetas conceptuales sobre el principio organizativo general o los extremos más notables.
-- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro.`;
+- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`;
 
           let pageUserPrompt = '';
           if (isFocusActive) {
@@ -3894,7 +3962,7 @@ PRIORIDAD #1 ABSOLUTA (TEXTO PRINCIPAL): Vacía primero cada párrafo del texto 
 PRIORIDAD #2 (SUPLEMENTO EXHAUSTIVO EN TABLAS Y PIES DE IMAGEN): Además del texto, desglosa FILA POR FILA todas las tablas y cuadros de la página y exprime los pies de imagen y recuadros relevantes en forma de casos prácticos de estudio.
 META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales por página. ${pageClassificationInstruction} ${practicalInstruction} Formato: "${cardFormat}".`;
           } else {
-            pageUserPrompt = `Analiza la Página ${currentPage} del documento adjunto desglosando en "inventario_factual" los conceptos troncales, definiciones y relaciones clave del texto principal, y genera en "cards" las tarjetas de estudio correspondientes evaluando los hechos troncales. META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): En páginas de contenido estándar, tu objetivo obligatorio es extraer entre 8 y 12 tarjetas sustanciales cubriendo exhaustivamente todo el texto principal y sus conceptos clave sin dejar lagunas de examen, evitando duplicar hechos entre texto y cuadros resumen y sin despiezar subfilas secundarias de tablas ni recuadros periféricos. Si la página tiene muy poco texto real y solo da para menos tarjetas legítimas, detente al agotar los hechos legítimos o márcalo como relevance_tier: 'C_trivial_filler'. ${pageClassificationInstruction} ${practicalInstruction} Formato: "${cardFormat}".`;
+            pageUserPrompt = `Analiza la Página ${currentPage} del documento adjunto desglosando en "inventario_factual" todo lo que explica el texto principal, párrafo a párrafo (apartados, definiciones, tipos y clasificaciones, funciones, causas, consecuencias y ejemplos con dato propio), y genera en "cards" las tarjetas de estudio correspondientes. META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): genera 1 tarjeta por cada elemento del inventario, sin un número fijo (tantas como necesite la página para que no quede nada de lo explicado sin preguntar: cada párrafo y cada subtítulo del texto principal debe tener al menos una tarjeta), evitando duplicar hechos entre texto y cuadros resumen y sin despiezar subfilas secundarias de tablas ni recuadros periféricos. Si la página tiene muy poco texto real, detente al agotar los hechos legítimos o márcalo como relevance_tier: 'C_trivial_filler'. ${pageClassificationInstruction} ${practicalInstruction} Formato: "${cardFormat}".`;
           }
 
           let pageCandidateCards: GeneratedCard[] = [];
@@ -3988,6 +4056,36 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
                 console.log(
                   `[Bucle Acumulador Backend - Modo Estudio] Página ${currentPage}: Gemini devolvió ${pageCandidateCards.length} tarjetas brutas.`
                 );
+
+                // Pase de cobertura: lo explicado en la página que aún no tenga tarjeta.
+                if (
+                  !isFocusActive &&
+                  !isExhaustiveMode &&
+                  parsed.pageClassification !== 'review_or_case_exercises' &&
+                  parsed.pageClassification !== 'catalog_table_only' &&
+                  pageCandidateCards.length > 0 &&
+                  clock.withinSoftBudget()
+                ) {
+                  const gapCards = (
+                    await fillPageCoverageGaps(ai, {
+                      sourceParts: [{ inlineData: { data: singlePageBase64, mimeType: 'application/pdf' } }],
+                      systemInstruction: currentPageSystemPrompt,
+                      pageLabel: `Página ${currentPage}`,
+                      alreadyAsked: [...accumulatedHistory, ...pageCandidateCards],
+                      modeInstruction: `${practicalInstruction} Formato: "${cardFormat}".`,
+                      clock,
+                      metrics,
+                      label: `PDF pág. ${currentPage} cobertura`,
+                    })
+                  ).filter(
+                    (card) =>
+                      card.relevance_tier !== 'C_trivial_filler' && !isDisallowedCardContent(card, isTableFocus, isFocusActive)
+                  );
+                  console.log(
+                    `[Cobertura] Página ${currentPage}: ${gapCards.length} tarjetas nuevas de lo que faltaba por preguntar.`
+                  );
+                  pageCandidateCards = [...pageCandidateCards, ...gapCards];
+                }
               } catch (parseErr) {
                 console.warn(
                   `[Bucle Acumulador Backend - Modo Estudio] Página ${currentPage}: Sin tarjetas válidas o poca información:`,
@@ -4099,16 +4197,26 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
         };
       }
 
-      const processedCards = await finalizeGeneratedCards(
-        processGeneratedCards(
-          tarjetasAcumuladas,
-          isDocenteMode ? targetCount : tarjetasAcumuladas.length,
-          cardFormat,
-          isDocenteMode,
-          isDocenteMode
-        ),
-        { apiKey, clock, language, existingCards }
+      const assembledCards = processGeneratedCards(
+        tarjetasAcumuladas,
+        isDocenteMode ? targetCount : tarjetasAcumuladas.length,
+        cardFormat,
+        isDocenteMode,
+        isDocenteMode
       );
+      // Modos teórico y práctico: última criba de repetidas ya con el formato definitivo
+      // (pregunta y opciones montadas), donde la comparación es más fiable.
+      const studyDedupedCards = isDocenteMode
+        ? assembledCards
+        : (
+            await deduplicateCandidateCards({
+              candidateCards: assembledCards,
+              existingCards: [],
+              isExhaustiveMode,
+              isFocusActive,
+            })
+          ).uniqueCards;
+      const processedCards = await finalizeGeneratedCards(studyDedupedCards, { apiKey, clock, language, existingCards });
 
       // Nunca se cobra una generación que no entrega tarjetas
       if (processedCards.length === 0) {
@@ -4712,10 +4820,10 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de esta pági
 - Analiza la página y desglosa en "inventario_factual" absolutamente todas sus definiciones, clasificaciones vertebrales, mecanismos causa-efecto, cifras, porcentajes, cálculos, sinónimos técnicos y datos relevantes de tablas y pies de imagen.
 - META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): Tu objetivo es extraer entre 22 y 25 tarjetas sustanciales: vacía primero al 100% todo el TEXTO PRINCIPAL párrafo por párrafo (sin omitir nada de lo que incluye el modo estándar más todos los detalles finos del texto) y, SUMADO A ELLO, sácale punta con sentido práctico y de estudio a todas las tablas/cuadros y pies de imagen o recuadros relevantes de la página. Si la página tiene muy poco contenido real, detente al agotar los hechos legítimos o marca el resto como relevance_tier: 'C_trivial_filler'.
 - Genera en "cards" tarjetas de alta precisión evaluando todos los hechos catalogados y respetando las exclusiones de páginas de ejercicios/repaso.`
-            : `\n\n🎯 ENFOQUE TRONCAL EQUILIBRADO (MODO NORMAL: 8 A 12 TARJETAS):
-- Analiza la página y desglosa en "inventario_factual" sus conceptos vertebrales, definiciones, funciones y mecanismos clave del texto principal.
-- META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): Tu objetivo es extraer entre 8 y 12 tarjetas sustanciales cubriendo exhaustivamente todo el texto principal y sus conceptos clave sin omitir nada importante, pero evitando duplicar hechos entre texto y cuadros resumen y sin despiezar subfilas secundarias de tablas. Si la página tiene poco texto real, detente al agotar los hechos legítimos o marca el resto como relevance_tier: 'C_trivial_filler'.
-- Genera en "cards" tarjetas de alta precisión evaluando los hechos troncales catalogados, de forma proporcional al contenido real de la página y respetando estrictamente las exclusiones.`;
+            : `\n\n🎯 COBERTURA COMPLETA DE LA PÁGINA (MODO NORMAL):
+- Recorre el texto principal párrafo a párrafo, de principio a fin (todas las columnas, y también el último párrafo aunque continúe en la página siguiente), y desglosa en "inventario_factual" TODO lo que se explica: cada apartado o subtítulo, cada definición, cada tipo o clasificación con sus variantes, cada función, causa, consecuencia o característica, y cada ejemplo que aporte un dato propio.
+- META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): 1 tarjeta por cada elemento del inventario. No hay un número fijo: una página densa puede dar 15 o más tarjetas y una con poco texto solo 3 o 4. No te detengas en un número redondo: el estudiante debe tener la tranquilidad de que nada de lo explicado en la página queda sin preguntar. Evita duplicar hechos entre texto y cuadros resumen y no despieces subfilas secundarias de tablas. Si la página tiene poco texto real, no rellenes: marca lo trivial como relevance_tier: 'C_trivial_filler'.
+- Antes de responder, comprueba que cada párrafo y cada subtítulo del texto principal tiene al menos una tarjeta; si falta alguno, añádela.`;
 
           const currentPageSystemPrompt = `${singlePageSystemPrompt}${historyDirective}${exhaustiveQuotaMandate}`;
 
@@ -4725,18 +4833,18 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de esta pági
 
           const practicalInstructionWord = isPracticalMode
             ? `ENFOQUE OBLIGATORIO: MODO PRÁCTICO Y SITUACIONAL (PROBLEM-BASED LEARNING).
-Transforma cada concepto o hecho identificado en "inventario_factual" en un supuesto del mundo real, escenario de toma de decisiones o problema aplicado. Queda terminantemente PROHIBIDO formular preguntas teóricas directas o definiciones de manual, y queda prohibido omitir conceptos sustanciales del inventario.`
-            : `Extrae todos los conceptos clave, datos precisos, normativas o hechos únicos posibles basándote en el inventario_factual.`;
+Transforma cada concepto o hecho identificado en "inventario_factual" en un supuesto aplicado: el caso debe dar pistas concretas (lo que se observa, se mide, se elige o sucede) y la pregunta debe obligar a USAR el concepto para identificar, decidir, predecir o explicar algo. PROHIBIDO el caso decorativo: si quitas el personaje y la pregunta sigue siendo «¿qué es / qué define X?», no es práctica; reformúlala (por ejemplo, describe las características de algo y pregunta qué es, o plantea una situación y pregunta qué ocurrirá o qué conviene hacer). La respuesta correcta no debe copiar la definición del libro. Usa contextos propios de la materia del documento. La pregunta debe entenderse sola: no hables de «este movimiento», «este concepto» o «este elemento» si el caso no lo nombra ni lo describe. La respuesta correcta debe encajar exactamente con los datos del caso, sin opciones dobles del tipo «A o B» que contradigan lo descrito. No omitas conceptos sustanciales del inventario.${STUDY_ONE_CONCEPT_ONCE}`
+            : `Extrae todos los conceptos clave, datos precisos, normativas o hechos únicos posibles basándote en el inventario_factual.${STUDY_ONE_CONCEPT_ONCE}`;
 
           const pageClassificationInstructionWord = isExhaustiveMode
             ? `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
 - "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. En Modo Exhaustivo, no te limites a 1 o 2 tarjetas: extrae entre 6 y 12 tarjetas sustanciales con sentido práctico y de estudio (comparaciones por condición/grupo, extremos superiores e inferiores más relevantes, patrones generales y notas al pie sustanciales).
-- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro.`
+- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`
             : `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
 - "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. Si es catálogo masivo, extrae como máximo 1 o 2 tarjetas conceptuales sobre el principio organizativo general o los extremos más notables.
-- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro.`;
+- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`;
 
           const isFocusActiveWord = Boolean(focusInstruction && focusInstruction.trim().length > 0);
           const isTableFocusWord = isFocusActiveWord && /\b(tabla|cuadro|\d)\b/i.test(focusInstruction);
@@ -4767,7 +4875,7 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
 --- TEXTO DE LA PÁGINA VIRTUAL ${currentPage} (${fileName || 'documento.docx'}) ---
 ${currentPageText}`;
           } else {
-            pageUserPrompt = `Analiza el contenido de la Página Virtual ${currentPage} del documento Word adjunto desglosando en "inventario_factual" los conceptos troncales, definiciones y relaciones clave del texto principal, y genera en "cards" las tarjetas de estudio correspondientes evaluando los hechos troncales. META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): En páginas de contenido estándar, tu objetivo obligatorio es extraer entre 8 y 12 tarjetas sustanciales cubriendo exhaustivamente todo el texto principal y sus conceptos clave sin dejar lagunas de examen, evitando duplicar hechos entre texto y cuadros resumen y sin despiezar subfilas secundarias de tablas ni recuadros periféricos. Si la página tiene muy poco texto real y solo da para menos tarjetas legítimas, detente al agotar los hechos legítimos o márcalo como relevance_tier: 'C_trivial_filler'. ${pageClassificationInstructionWord} ${imageNotice}${practicalInstructionWord} Formato: "${cardFormat}".
+            pageUserPrompt = `Analiza el contenido de la Página Virtual ${currentPage} del documento Word adjunto desglosando en "inventario_factual" todo lo que explica el texto principal, párrafo a párrafo (apartados, definiciones, tipos y clasificaciones, funciones, causas, consecuencias y ejemplos con dato propio), y genera en "cards" las tarjetas de estudio correspondientes. META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): genera 1 tarjeta por cada elemento del inventario, sin un número fijo (tantas como necesite la página para que no quede nada de lo explicado sin preguntar: cada párrafo y cada subtítulo del texto principal debe tener al menos una tarjeta), evitando duplicar hechos entre texto y cuadros resumen y sin despiezar subfilas secundarias de tablas ni recuadros periféricos. Si la página tiene muy poco texto real, detente al agotar los hechos legítimos o márcalo como relevance_tier: 'C_trivial_filler'. ${pageClassificationInstructionWord} ${imageNotice}${practicalInstructionWord} Formato: "${cardFormat}".
 
 --- TEXTO DE LA PÁGINA VIRTUAL ${currentPage} (${fileName || 'documento.docx'}) ---
 ${currentPageText}`;
@@ -4875,6 +4983,41 @@ ${currentPageText}`;
                 console.log(
                   `[Bucle Acumulador Backend DOCX - Modo Estudio] Página Virtual ${currentPage}: Gemini devolvió ${pageCandidateCards.length} tarjetas brutas.`
                 );
+
+                // Pase de cobertura: lo explicado en la página que aún no tenga tarjeta.
+                if (
+                  !isFocusActiveWord &&
+                  !isExhaustiveMode &&
+                  parsed.pageClassification !== 'review_or_case_exercises' &&
+                  parsed.pageClassification !== 'catalog_table_only' &&
+                  pageCandidateCards.length > 0 &&
+                  clock.withinSoftBudget()
+                ) {
+                  const gapCards = (
+                    await fillPageCoverageGaps(ai, {
+                      sourceParts: [
+                        ...geminiContentParts.filter((part) => 'inlineData' in part),
+                        { text: `TEXTO DE LA PÁGINA VIRTUAL ${currentPage}:
+${currentPageText}` },
+                      ],
+                      systemInstruction: currentPageSystemPrompt,
+                      pageLabel: `Página Virtual ${currentPage}`,
+                      alreadyAsked: [...accumulatedHistory, ...pageCandidateCards],
+                      modeInstruction: `${practicalInstructionWord} Formato: "${cardFormat}".`,
+                      clock,
+                      metrics,
+                      label: `Word pág. virtual ${currentPage} cobertura`,
+                    })
+                  ).filter(
+                    (card) =>
+                      card.relevance_tier !== 'C_trivial_filler' &&
+                      !isDisallowedCardContent(card, isTableFocusWord, isFocusActiveWord)
+                  );
+                  console.log(
+                    `[Cobertura] Página Virtual ${currentPage}: ${gapCards.length} tarjetas nuevas de lo que faltaba por preguntar.`
+                  );
+                  pageCandidateCards = [...pageCandidateCards, ...gapCards];
+                }
               } catch (parseErr) {
                 console.warn(
                   `[Bucle Acumulador Backend DOCX - Modo Estudio] Página Virtual ${currentPage}: Sin tarjetas válidas o poca información:`,
@@ -4986,16 +5129,26 @@ ${currentPageText}`;
         };
       }
 
-      const processedCards = await finalizeGeneratedCards(
-        processGeneratedCards(
-          tarjetasAcumuladas,
-          isDocenteMode ? targetCount : tarjetasAcumuladas.length,
-          cardFormat,
-          isDocenteMode,
-          isDocenteMode
-        ),
-        { apiKey, clock, language, existingCards }
+      const assembledCards = processGeneratedCards(
+        tarjetasAcumuladas,
+        isDocenteMode ? targetCount : tarjetasAcumuladas.length,
+        cardFormat,
+        isDocenteMode,
+        isDocenteMode
       );
+      // Modos teórico y práctico: última criba de repetidas ya con el formato definitivo
+      // (pregunta y opciones montadas), donde la comparación es más fiable.
+      const studyDedupedCards = isDocenteMode
+        ? assembledCards
+        : (
+            await deduplicateCandidateCards({
+              candidateCards: assembledCards,
+              existingCards: [],
+              isExhaustiveMode,
+              isFocusActive,
+            })
+          ).uniqueCards;
+      const processedCards = await finalizeGeneratedCards(studyDedupedCards, { apiKey, clock, language, existingCards });
 
       // Nunca se cobra una generación que no entrega tarjetas
       if (processedCards.length === 0) {
