@@ -4197,16 +4197,26 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
         };
       }
 
-      const processedCards = await finalizeGeneratedCards(
-        processGeneratedCards(
-          tarjetasAcumuladas,
-          isDocenteMode ? targetCount : tarjetasAcumuladas.length,
-          cardFormat,
-          isDocenteMode,
-          isDocenteMode
-        ),
-        { apiKey, clock, language, existingCards }
+      const assembledCards = processGeneratedCards(
+        tarjetasAcumuladas,
+        isDocenteMode ? targetCount : tarjetasAcumuladas.length,
+        cardFormat,
+        isDocenteMode,
+        isDocenteMode
       );
+      // Modos teórico y práctico: última criba de repetidas ya con el formato definitivo
+      // (pregunta y opciones montadas), donde la comparación es más fiable.
+      const studyDedupedCards = isDocenteMode
+        ? assembledCards
+        : (
+            await deduplicateCandidateCards({
+              candidateCards: assembledCards,
+              existingCards: [],
+              isExhaustiveMode,
+              isFocusActive,
+            })
+          ).uniqueCards;
+      const processedCards = await finalizeGeneratedCards(studyDedupedCards, { apiKey, clock, language, existingCards });
 
       // Nunca se cobra una generación que no entrega tarjetas
       if (processedCards.length === 0) {
@@ -5119,16 +5129,26 @@ ${currentPageText}` },
         };
       }
 
-      const processedCards = await finalizeGeneratedCards(
-        processGeneratedCards(
-          tarjetasAcumuladas,
-          isDocenteMode ? targetCount : tarjetasAcumuladas.length,
-          cardFormat,
-          isDocenteMode,
-          isDocenteMode
-        ),
-        { apiKey, clock, language, existingCards }
+      const assembledCards = processGeneratedCards(
+        tarjetasAcumuladas,
+        isDocenteMode ? targetCount : tarjetasAcumuladas.length,
+        cardFormat,
+        isDocenteMode,
+        isDocenteMode
       );
+      // Modos teórico y práctico: última criba de repetidas ya con el formato definitivo
+      // (pregunta y opciones montadas), donde la comparación es más fiable.
+      const studyDedupedCards = isDocenteMode
+        ? assembledCards
+        : (
+            await deduplicateCandidateCards({
+              candidateCards: assembledCards,
+              existingCards: [],
+              isExhaustiveMode,
+              isFocusActive,
+            })
+          ).uniqueCards;
+      const processedCards = await finalizeGeneratedCards(studyDedupedCards, { apiKey, clock, language, existingCards });
 
       // Nunca se cobra una generación que no entrega tarjetas
       if (processedCards.length === 0) {
