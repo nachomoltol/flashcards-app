@@ -2222,6 +2222,61 @@ async function callGeminiRaw(
 
 /** Registro de una línea por generación para Vercel (sin datos personales). */
 /** Suma los tokens de una respuesta de Gemini a las métricas de la generación (para saber el coste real). */
+/**
+ * Pase de cobertura (modos teórico y práctico): segunda mirada a la misma página con la lista de lo que
+ * ya se ha preguntado, para crear tarjetas SOLO de lo explicado que aún no tenga ninguna.
+ * Así ninguna parte de la página queda sin preguntar aunque la primera pasada se quede corta.
+ * Nunca lanza: si falla o no queda tiempo, devuelve [] y se sigue con lo que había.
+ */
+async function fillPageCoverageGaps(
+  ai: GoogleGenAI,
+  opts: {
+    sourceParts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }>;
+    systemInstruction: string;
+    pageLabel: string;
+    alreadyAsked: Array<{ front?: string; question?: string }>;
+    modeInstruction: string;
+    clock: GenerationClock;
+    metrics: GenerationMetrics;
+    label: string;
+  }
+): Promise<GeneratedCard[]> {
+  try {
+    const asked = opts.alreadyAsked
+      .map((c) => (c.front || c.question || '').split('\n')[0].trim().slice(0, 220))
+      .filter(Boolean)
+      .map((t, i) => `${i + 1}. ${t}`)
+      .join('\n');
+    const prompt = `REVISIÓN DE COBERTURA DE LA ${opts.pageLabel.toUpperCase()}.
+Estas son las preguntas que YA existen (de esta página y de las anteriores):
+${asked || '(ninguna)'}
+
+Recorre el texto principal de la página párrafo a párrafo, de principio a fin (todas las columnas y también el último párrafo aunque siga en la página siguiente). Anota en "inventario_factual" SOLO lo explicado que todavía no tenga ninguna pregunta: apartados o subtítulos, definiciones, tipos o clasificaciones y cada una de sus variantes, funciones, características, causas, consecuencias y ejemplos con un dato propio. Genera en "cards" 1 tarjeta por cada uno.
+No repitas ni reformules nada de la lista. Si todo lo explicado ya tiene pregunta, devuelve "cards": []. No inventes datos que no estén en la página y no rellenes con detalles triviales.
+Clasifica la página en "page_classification" igual que en la primera pasada. ${opts.modeInstruction}`;
+    const call = await callGeminiJson(
+      ai,
+      {
+        model: GEMINI_MODEL,
+        contents: [...opts.sourceParts, { text: prompt }],
+        config: {
+          systemInstruction: opts.systemInstruction,
+          temperature: 0.15,
+          responseMimeType: 'application/json',
+          responseJsonSchema: unifiedExtractionSchema,
+        },
+      },
+      { clock: opts.clock, metrics: opts.metrics, timeoutMs: PAGE_CALL_TIMEOUT_MS, label: opts.label, allowRetry: false }
+    );
+    if (!call.ok) return [];
+    if (call.parsed.pageClassification === 'review_or_case_exercises') return [];
+    return call.parsed.cards || [];
+  } catch (err) {
+    console.warn(`[Cobertura] ${opts.label}: no se pudo revisar la cobertura:`, err);
+    return [];
+  }
+}
+
 function addTokenUsage(
   metrics: GenerationMetrics,
   response: { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } }
@@ -3992,6 +4047,36 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
                 console.log(
                   `[Bucle Acumulador Backend - Modo Estudio] Página ${currentPage}: Gemini devolvió ${pageCandidateCards.length} tarjetas brutas.`
                 );
+
+                // Pase de cobertura: lo explicado en la página que aún no tenga tarjeta.
+                if (
+                  !isFocusActive &&
+                  !isExhaustiveMode &&
+                  parsed.pageClassification !== 'review_or_case_exercises' &&
+                  parsed.pageClassification !== 'catalog_table_only' &&
+                  pageCandidateCards.length > 0 &&
+                  clock.withinSoftBudget()
+                ) {
+                  const gapCards = (
+                    await fillPageCoverageGaps(ai, {
+                      sourceParts: [{ inlineData: { data: singlePageBase64, mimeType: 'application/pdf' } }],
+                      systemInstruction: currentPageSystemPrompt,
+                      pageLabel: `Página ${currentPage}`,
+                      alreadyAsked: [...accumulatedHistory, ...pageCandidateCards],
+                      modeInstruction: `${practicalInstruction} Formato: "${cardFormat}".`,
+                      clock,
+                      metrics,
+                      label: `PDF pág. ${currentPage} cobertura`,
+                    })
+                  ).filter(
+                    (card) =>
+                      card.relevance_tier !== 'C_trivial_filler' && !isDisallowedCardContent(card, isTableFocus, isFocusActive)
+                  );
+                  console.log(
+                    `[Cobertura] Página ${currentPage}: ${gapCards.length} tarjetas nuevas de lo que faltaba por preguntar.`
+                  );
+                  pageCandidateCards = [...pageCandidateCards, ...gapCards];
+                }
               } catch (parseErr) {
                 console.warn(
                   `[Bucle Acumulador Backend - Modo Estudio] Página ${currentPage}: Sin tarjetas válidas o poca información:`,
@@ -4879,6 +4964,41 @@ ${currentPageText}`;
                 console.log(
                   `[Bucle Acumulador Backend DOCX - Modo Estudio] Página Virtual ${currentPage}: Gemini devolvió ${pageCandidateCards.length} tarjetas brutas.`
                 );
+
+                // Pase de cobertura: lo explicado en la página que aún no tenga tarjeta.
+                if (
+                  !isFocusActiveWord &&
+                  !isExhaustiveMode &&
+                  parsed.pageClassification !== 'review_or_case_exercises' &&
+                  parsed.pageClassification !== 'catalog_table_only' &&
+                  pageCandidateCards.length > 0 &&
+                  clock.withinSoftBudget()
+                ) {
+                  const gapCards = (
+                    await fillPageCoverageGaps(ai, {
+                      sourceParts: [
+                        ...geminiContentParts.filter((part) => 'inlineData' in part),
+                        { text: `TEXTO DE LA PÁGINA VIRTUAL ${currentPage}:
+${currentPageText}` },
+                      ],
+                      systemInstruction: currentPageSystemPrompt,
+                      pageLabel: `Página Virtual ${currentPage}`,
+                      alreadyAsked: [...accumulatedHistory, ...pageCandidateCards],
+                      modeInstruction: `${practicalInstructionWord} Formato: "${cardFormat}".`,
+                      clock,
+                      metrics,
+                      label: `Word pág. virtual ${currentPage} cobertura`,
+                    })
+                  ).filter(
+                    (card) =>
+                      card.relevance_tier !== 'C_trivial_filler' &&
+                      !isDisallowedCardContent(card, isTableFocusWord, isFocusActiveWord)
+                  );
+                  console.log(
+                    `[Cobertura] Página Virtual ${currentPage}: ${gapCards.length} tarjetas nuevas de lo que faltaba por preguntar.`
+                  );
+                  pageCandidateCards = [...pageCandidateCards, ...gapCards];
+                }
               } catch (parseErr) {
                 console.warn(
                   `[Bucle Acumulador Backend DOCX - Modo Estudio] Página Virtual ${currentPage}: Sin tarjetas válidas o poca información:`,
