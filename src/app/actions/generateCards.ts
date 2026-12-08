@@ -2290,6 +2290,35 @@ Clasifica la página en "page_classification" igual que en la primera pasada. ${
   }
 }
 
+/**
+ * A veces la IA escribe literalmente "front" (o un texto vacío) en el campo front y pone la pregunta
+ * de verdad en "question". Si no se repara antes del filtro de duplicados, todas esas tarjetas
+ * parecen iguales y se pierde la página entera. Se rehace front con question (y sus opciones);
+ * las que no tienen ninguna pregunta usable se descartan.
+ */
+function repairPlaceholderFronts(cards: GeneratedCard[]): GeneratedCard[] {
+  const isPlaceholder = (t?: string) => {
+    const v = (t || '').trim();
+    return v.length < 12 || /^(front|question|pregunta|enunciado|back|answer|respuesta)$/i.test(v);
+  };
+  const out: GeneratedCard[] = [];
+  for (const card of cards) {
+    if (!isPlaceholder(card.front)) {
+      out.push(card);
+      continue;
+    }
+    if (isPlaceholder(card.question)) continue;
+    const opts = Array.isArray(card.options) ? card.options.slice(0, 4).map((o) => String(o)) : [];
+    const letters = ['a', 'b', 'c', 'd'];
+    const optsText =
+      opts.length === 4 && !/(?:^|\n)\s*a\)/i.test(card.question || '')
+        ? `\n\n${opts.map((o, i) => `${letters[i]}) ${o.replace(/^\s*[a-d][\)\.\-]\s*/i, '')}`).join('\n')}`
+        : '';
+    out.push({ ...card, front: `${(card.question || '').trim()}${optsText}` });
+  }
+  return out;
+}
+
 function addTokenUsage(
   metrics: GenerationMetrics,
   response: { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } }
@@ -4112,6 +4141,7 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
             break;
           }
 
+          pageCandidateCards = repairPlaceholderFronts(pageCandidateCards);
           if (pageCandidateCards.length > 0) {
             const { uniqueCards, duplicateCount, duplicatesRemoved } = await deduplicateCandidateCards({
               candidateCards: pageCandidateCards,
@@ -5047,6 +5077,7 @@ ${currentPageText}` },
             break;
           }
 
+          pageCandidateCards = repairPlaceholderFronts(pageCandidateCards);
           if (pageCandidateCards.length > 0) {
             const { uniqueCards, duplicateCount, duplicatesRemoved } = await deduplicateCandidateCards({
               candidateCards: pageCandidateCards,
