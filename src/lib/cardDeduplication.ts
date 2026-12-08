@@ -145,6 +145,11 @@ export function normalizeCardText(rawText: string): string {
   // 2. Eliminar prefijos de opción al inicio (ej. "a) ", "d) ") y negritas markdown
   text = text.replace(/^[a-dA-D][\)\.\:\-]\s*/i, '').replace(/\*\*/g, '').trim();
 
+  // 2b. Unir códigos cortos en mayúscula a la palabra anterior ("vitamina A" -> "vitaminaa",
+  // "vitamina B1" -> "vitaminab1", "tipo O" -> "tipoo"). Sin esto, las letras sueltas se descartan
+  // y "vitamina A" y "vitamina D" parecen la misma pregunta.
+  text = text.replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})\s+([A-Z][0-9]{0,2}|[A-Z]{2}[0-9]?)(?=[\s,.;:?!)]|$)/g, '$1$2');
+
   // 3. Normalizar diacríticos (á -> a, é -> e...) y minúsculas
   text = text
     .toLowerCase()
@@ -208,7 +213,9 @@ export function extractContentTokens(normalizedText: string): string[] {
   return normalizedText
     .split(/[\s,.;:()_/\-–—"']/)
     .map((w) => w.trim())
-    .filter((w) => (w.length >= 3 || /^\d+$/.test(w) || w === '%' || w === 'g') && !STOP_WORDS.has(w));
+    .filter((w) => (w.length >= 3 || /^\d+$/.test(w) || w === '%' || w === 'g') && !STOP_WORDS.has(w))
+    // Los adverbios en -mente (principalmente, predominantemente...) no cambian el dato preguntado
+    .filter((w) => !(w.length > 7 && w.endsWith('mente')));
 }
 
 /**

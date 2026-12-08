@@ -349,6 +349,10 @@ function docenteAlreadyAskedNote(cards: GeneratedCard[]): string {
 }
 
 /** Modos de estudio (teórico y práctico): un concepto, una tarjeta. Vale para cualquier materia. */
+// Modo normal (teórico/práctico): qué cuenta como materia que no puede quedar sin preguntar, además del texto corrido.
+const NORMAL_MODE_FULL_MATERIAL =
+  ' CUENTA COMO MATERIA QUE HAY QUE PREGUNTAR (además del texto corrido): los glosarios y definiciones al margen o en recuadros laterales; las tablas o cuadros conceptuales (tipos, funciones, fuentes, causas, síntomas, deficiencias, comparaciones), fila a fila, porque cada fila es un dato de examen; y los esquemas o dibujos rotulados que enseñan algo que el texto no dice (por ejemplo, qué se absorbe en cada tramo de un órgano), con una tarjeta por dato. Si un mismo dato aparece en el texto y en la tabla, pregúntalo una sola vez. Quedan solo para el Modo Exhaustivo las tablas de consulta con muchas cifras (listados de cantidades por alimento o producto, baremos) y los pies de foto meramente descriptivos.';
+
 const STUDY_ONE_CONCEPT_ONCE =
   ' UN CONCEPTO, UNA TARJETA: no hagas dos tarjetas cuya respuesta sea el mismo concepto o dato (aunque cambies el caso o la redacción), ni repitas conceptos de la lista de ya evaluados. Las opciones incorrectas deben ser conceptos vecinos y creíbles de la misma materia, nunca opciones de otra disciplina o absurdas.';
 
@@ -2260,7 +2264,7 @@ async function fillPageCoverageGaps(
 Estas son las preguntas que YA existen (de esta página y de las anteriores):
 ${asked || '(ninguna)'}
 
-Recorre el texto principal de la página párrafo a párrafo, de principio a fin (todas las columnas y también el último párrafo aunque siga en la página siguiente). Anota en "inventario_factual" SOLO lo explicado que todavía no tenga ninguna pregunta: apartados o subtítulos, definiciones, tipos o clasificaciones y cada una de sus variantes, funciones, características, causas, consecuencias y ejemplos con un dato propio. Genera en "cards" 1 tarjeta por cada uno.
+Recorre el texto principal de la página párrafo a párrafo, de principio a fin (todas las columnas y también el último párrafo aunque siga en la página siguiente). Revisa también los glosarios o definiciones al margen, cada fila de las tablas o cuadros conceptuales y los esquemas rotulados. Anota en "inventario_factual" SOLO lo explicado que todavía no tenga ninguna pregunta: apartados o subtítulos, definiciones, tipos o clasificaciones y cada una de sus variantes, funciones, características, causas, consecuencias y ejemplos con un dato propio (no hace falta preguntar las tablas de consulta con muchas cifras). Genera en "cards" 1 tarjeta por cada uno.
 No repitas ni reformules nada de la lista. Si todo lo explicado ya tiene pregunta, devuelve "cards": []. No inventes datos que no estén en la página y no rellenes con detalles triviales.
 Clasifica la página en "page_classification" igual que en la primera pasada. ${opts.modeInstruction}`;
     const call = await callGeminiJson(
@@ -2284,6 +2288,35 @@ Clasifica la página en "page_classification" igual que en la primera pasada. ${
     console.warn(`[Cobertura] ${opts.label}: no se pudo revisar la cobertura:`, err);
     return [];
   }
+}
+
+/**
+ * A veces la IA escribe literalmente "front" (o un texto vacío) en el campo front y pone la pregunta
+ * de verdad en "question". Si no se repara antes del filtro de duplicados, todas esas tarjetas
+ * parecen iguales y se pierde la página entera. Se rehace front con question (y sus opciones);
+ * las que no tienen ninguna pregunta usable se descartan.
+ */
+function repairPlaceholderFronts(cards: GeneratedCard[]): GeneratedCard[] {
+  const isPlaceholder = (t?: string) => {
+    const v = (t || '').trim();
+    return v.length < 12 || /^(front|question|pregunta|enunciado|back|answer|respuesta)$/i.test(v);
+  };
+  const out: GeneratedCard[] = [];
+  for (const card of cards) {
+    if (!isPlaceholder(card.front)) {
+      out.push(card);
+      continue;
+    }
+    if (isPlaceholder(card.question)) continue;
+    const opts = Array.isArray(card.options) ? card.options.slice(0, 4).map((o) => String(o)) : [];
+    const letters = ['a', 'b', 'c', 'd'];
+    const optsText =
+      opts.length === 4 && !/(?:^|\n)\s*a\)/i.test(card.question || '')
+        ? `\n\n${opts.map((o, i) => `${letters[i]}) ${o.replace(/^\s*[a-d][\)\.\-]\s*/i, '')}`).join('\n')}`
+        : '';
+    out.push({ ...card, front: `${(card.question || '').trim()}${optsText}` });
+  }
+  return out;
 }
 
 function addTokenUsage(
@@ -3925,7 +3958,7 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de esta pági
 - Genera en "cards" tarjetas de alta precisión evaluando todos los hechos catalogados y respetando las exclusiones de páginas de ejercicios/repaso.`
             : `\n\n🎯 COBERTURA COMPLETA DE LA PÁGINA (MODO NORMAL):
 - Recorre el texto principal párrafo a párrafo, de principio a fin (todas las columnas, y también el último párrafo aunque continúe en la página siguiente), y desglosa en "inventario_factual" TODO lo que se explica: cada apartado o subtítulo, cada definición, cada tipo o clasificación con sus variantes, cada función, causa, consecuencia o característica, y cada ejemplo que aporte un dato propio.
-- META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): 1 tarjeta por cada elemento del inventario. No hay un número fijo: una página densa puede dar 15 o más tarjetas y una con poco texto solo 3 o 4. No te detengas en un número redondo: el estudiante debe tener la tranquilidad de que nada de lo explicado en la página queda sin preguntar. Evita duplicar hechos entre texto y cuadros resumen y no despieces subfilas secundarias de tablas. Si la página tiene poco texto real, no rellenes: marca lo trivial como relevance_tier: 'C_trivial_filler'.
+- META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): 1 tarjeta por cada elemento del inventario. No hay un número fijo: una página densa puede dar 15 o más tarjetas y una con poco texto solo 3 o 4. No te detengas en un número redondo: el estudiante debe tener la tranquilidad de que nada de lo explicado en la página queda sin preguntar. ${NORMAL_MODE_FULL_MATERIAL} Si la página tiene poco texto real, no rellenes: marca lo trivial como relevance_tier: 'C_trivial_filler'.
 - Antes de responder, comprueba que cada párrafo y cada subtítulo del texto principal tiene al menos una tarjeta; si falta alguno, añádela.`;
 
           const currentPageSystemPrompt = `${singlePageSystemPrompt}${historyDirective}${exhaustiveQuotaMandate}`;
@@ -3938,11 +3971,11 @@ Transforma cada concepto o hecho identificado en "inventario_factual" en un supu
           const pageClassificationInstruction = isExhaustiveMode
             ? `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
-- "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. En Modo Exhaustivo, no te limites a 1 o 2 tarjetas: extrae entre 6 y 12 tarjetas sustanciales con sentido práctico y de estudio (comparaciones por condición/grupo, extremos superiores e inferiores más relevantes, patrones generales y notas al pie sustanciales).
+- "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa (una tabla conceptual de tipos, funciones, fuentes o deficiencias NO es catálogo aunque ocupe toda la página: clasifícala como "standard_content"). En Modo Exhaustivo, no te limites a 1 o 2 tarjetas: extrae entre 6 y 12 tarjetas sustanciales con sentido práctico y de estudio (comparaciones por condición/grupo, extremos superiores e inferiores más relevantes, patrones generales y notas al pie sustanciales).
 - "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`
             : `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
-- "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. Si es catálogo masivo, extrae como máximo 1 o 2 tarjetas conceptuales sobre el principio organizativo general o los extremos más notables.
+- "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa (una tabla conceptual de tipos, funciones, fuentes o deficiencias NO es catálogo aunque ocupe toda la página: clasifícala como "standard_content"). Si es catálogo masivo, extrae como máximo 1 o 2 tarjetas conceptuales sobre el principio organizativo general o los extremos más notables.
 - "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`;
 
           let pageUserPrompt = '';
@@ -3962,7 +3995,7 @@ PRIORIDAD #1 ABSOLUTA (TEXTO PRINCIPAL): Vacía primero cada párrafo del texto 
 PRIORIDAD #2 (SUPLEMENTO EXHAUSTIVO EN TABLAS Y PIES DE IMAGEN): Además del texto, desglosa FILA POR FILA todas las tablas y cuadros de la página y exprime los pies de imagen y recuadros relevantes en forma de casos prácticos de estudio.
 META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales por página. ${pageClassificationInstruction} ${practicalInstruction} Formato: "${cardFormat}".`;
           } else {
-            pageUserPrompt = `Analiza la Página ${currentPage} del documento adjunto desglosando en "inventario_factual" todo lo que explica el texto principal, párrafo a párrafo (apartados, definiciones, tipos y clasificaciones, funciones, causas, consecuencias y ejemplos con dato propio), y genera en "cards" las tarjetas de estudio correspondientes. META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): genera 1 tarjeta por cada elemento del inventario, sin un número fijo (tantas como necesite la página para que no quede nada de lo explicado sin preguntar: cada párrafo y cada subtítulo del texto principal debe tener al menos una tarjeta), evitando duplicar hechos entre texto y cuadros resumen y sin despiezar subfilas secundarias de tablas ni recuadros periféricos. Si la página tiene muy poco texto real, detente al agotar los hechos legítimos o márcalo como relevance_tier: 'C_trivial_filler'. ${pageClassificationInstruction} ${practicalInstruction} Formato: "${cardFormat}".`;
+            pageUserPrompt = `Analiza la Página ${currentPage} del documento adjunto desglosando en "inventario_factual" todo lo que explica el texto principal, párrafo a párrafo (apartados, definiciones, tipos y clasificaciones, funciones, causas, consecuencias y ejemplos con dato propio), y genera en "cards" las tarjetas de estudio correspondientes. META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): genera 1 tarjeta por cada elemento del inventario, sin un número fijo (tantas como necesite la página para que no quede nada de lo explicado sin preguntar: cada párrafo y cada subtítulo del texto principal debe tener al menos una tarjeta), evitando duplicar hechos entre texto y tablas.${NORMAL_MODE_FULL_MATERIAL} Si la página tiene muy poco texto real, detente al agotar los hechos legítimos o márcalo como relevance_tier: 'C_trivial_filler'. ${pageClassificationInstruction} ${practicalInstruction} Formato: "${cardFormat}".`;
           }
 
           let pageCandidateCards: GeneratedCard[] = [];
@@ -4108,8 +4141,9 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
             break;
           }
 
+          pageCandidateCards = repairPlaceholderFronts(pageCandidateCards);
           if (pageCandidateCards.length > 0) {
-            const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
+            const { uniqueCards, duplicateCount, duplicatesRemoved } = await deduplicateCandidateCards({
               candidateCards: pageCandidateCards,
               existingCards: accumulatedHistory,
               apiKey,
@@ -4122,6 +4156,9 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
               console.log(
                 `[Bucle Acumulador Backend - Modo Estudio] Página ${currentPage}: Gatekeeper léxico filtró ${duplicateCount} duplicados.`
               );
+              for (const d of duplicatesRemoved.slice(0, 15)) {
+                console.log(`  · Descartada: "${d.candidateFront.split('\n')[0].slice(0, 90)}" ≈ "${d.matchedWith.split('\n')[0].slice(0, 90)}"`);
+              }
             }
 
             if (uniqueCards.length > 0) {
@@ -4822,7 +4859,7 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de esta pági
 - Genera en "cards" tarjetas de alta precisión evaluando todos los hechos catalogados y respetando las exclusiones de páginas de ejercicios/repaso.`
             : `\n\n🎯 COBERTURA COMPLETA DE LA PÁGINA (MODO NORMAL):
 - Recorre el texto principal párrafo a párrafo, de principio a fin (todas las columnas, y también el último párrafo aunque continúe en la página siguiente), y desglosa en "inventario_factual" TODO lo que se explica: cada apartado o subtítulo, cada definición, cada tipo o clasificación con sus variantes, cada función, causa, consecuencia o característica, y cada ejemplo que aporte un dato propio.
-- META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): 1 tarjeta por cada elemento del inventario. No hay un número fijo: una página densa puede dar 15 o más tarjetas y una con poco texto solo 3 o 4. No te detengas en un número redondo: el estudiante debe tener la tranquilidad de que nada de lo explicado en la página queda sin preguntar. Evita duplicar hechos entre texto y cuadros resumen y no despieces subfilas secundarias de tablas. Si la página tiene poco texto real, no rellenes: marca lo trivial como relevance_tier: 'C_trivial_filler'.
+- META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): 1 tarjeta por cada elemento del inventario. No hay un número fijo: una página densa puede dar 15 o más tarjetas y una con poco texto solo 3 o 4. No te detengas en un número redondo: el estudiante debe tener la tranquilidad de que nada de lo explicado en la página queda sin preguntar. ${NORMAL_MODE_FULL_MATERIAL} Si la página tiene poco texto real, no rellenes: marca lo trivial como relevance_tier: 'C_trivial_filler'.
 - Antes de responder, comprueba que cada párrafo y cada subtítulo del texto principal tiene al menos una tarjeta; si falta alguno, añádela.`;
 
           const currentPageSystemPrompt = `${singlePageSystemPrompt}${historyDirective}${exhaustiveQuotaMandate}`;
@@ -4839,11 +4876,11 @@ Transforma cada concepto o hecho identificado en "inventario_factual" en un supu
           const pageClassificationInstructionWord = isExhaustiveMode
             ? `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
-- "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. En Modo Exhaustivo, no te limites a 1 o 2 tarjetas: extrae entre 6 y 12 tarjetas sustanciales con sentido práctico y de estudio (comparaciones por condición/grupo, extremos superiores e inferiores más relevantes, patrones generales y notas al pie sustanciales).
+- "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa (una tabla conceptual de tipos, funciones, fuentes o deficiencias NO es catálogo aunque ocupe toda la página: clasifícala como "standard_content"). En Modo Exhaustivo, no te limites a 1 o 2 tarjetas: extrae entre 6 y 12 tarjetas sustanciales con sentido práctico y de estudio (comparaciones por condición/grupo, extremos superiores e inferiores más relevantes, patrones generales y notas al pie sustanciales).
 - "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`
             : `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
-- "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. Si es catálogo masivo, extrae como máximo 1 o 2 tarjetas conceptuales sobre el principio organizativo general o los extremos más notables.
+- "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa (una tabla conceptual de tipos, funciones, fuentes o deficiencias NO es catálogo aunque ocupe toda la página: clasifícala como "standard_content"). Si es catálogo masivo, extrae como máximo 1 o 2 tarjetas conceptuales sobre el principio organizativo general o los extremos más notables.
 - "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`;
 
           const isFocusActiveWord = Boolean(focusInstruction && focusInstruction.trim().length > 0);
@@ -4875,7 +4912,7 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
 --- TEXTO DE LA PÁGINA VIRTUAL ${currentPage} (${fileName || 'documento.docx'}) ---
 ${currentPageText}`;
           } else {
-            pageUserPrompt = `Analiza el contenido de la Página Virtual ${currentPage} del documento Word adjunto desglosando en "inventario_factual" todo lo que explica el texto principal, párrafo a párrafo (apartados, definiciones, tipos y clasificaciones, funciones, causas, consecuencias y ejemplos con dato propio), y genera en "cards" las tarjetas de estudio correspondientes. META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): genera 1 tarjeta por cada elemento del inventario, sin un número fijo (tantas como necesite la página para que no quede nada de lo explicado sin preguntar: cada párrafo y cada subtítulo del texto principal debe tener al menos una tarjeta), evitando duplicar hechos entre texto y cuadros resumen y sin despiezar subfilas secundarias de tablas ni recuadros periféricos. Si la página tiene muy poco texto real, detente al agotar los hechos legítimos o márcalo como relevance_tier: 'C_trivial_filler'. ${pageClassificationInstructionWord} ${imageNotice}${practicalInstructionWord} Formato: "${cardFormat}".
+            pageUserPrompt = `Analiza el contenido de la Página Virtual ${currentPage} del documento Word adjunto desglosando en "inventario_factual" todo lo que explica el texto principal, párrafo a párrafo (apartados, definiciones, tipos y clasificaciones, funciones, causas, consecuencias y ejemplos con dato propio), y genera en "cards" las tarjetas de estudio correspondientes. META DE EXTRACCIÓN EN PÁGINAS DE CONTENIDO ('standard_content'): genera 1 tarjeta por cada elemento del inventario, sin un número fijo (tantas como necesite la página para que no quede nada de lo explicado sin preguntar: cada párrafo y cada subtítulo del texto principal debe tener al menos una tarjeta), evitando duplicar hechos entre texto y tablas.${NORMAL_MODE_FULL_MATERIAL} Si la página tiene muy poco texto real, detente al agotar los hechos legítimos o márcalo como relevance_tier: 'C_trivial_filler'. ${pageClassificationInstructionWord} ${imageNotice}${practicalInstructionWord} Formato: "${cardFormat}".
 
 --- TEXTO DE LA PÁGINA VIRTUAL ${currentPage} (${fileName || 'documento.docx'}) ---
 ${currentPageText}`;
@@ -5040,8 +5077,9 @@ ${currentPageText}` },
             break;
           }
 
+          pageCandidateCards = repairPlaceholderFronts(pageCandidateCards);
           if (pageCandidateCards.length > 0) {
-            const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
+            const { uniqueCards, duplicateCount, duplicatesRemoved } = await deduplicateCandidateCards({
               candidateCards: pageCandidateCards,
               existingCards: accumulatedHistory,
               apiKey,
@@ -5054,6 +5092,9 @@ ${currentPageText}` },
               console.log(
                 `[Bucle Acumulador Backend DOCX - Modo Estudio] Página Virtual ${currentPage}: Gatekeeper léxico filtró ${duplicateCount} duplicados.`
               );
+              for (const d of duplicatesRemoved.slice(0, 15)) {
+                console.log(`  · Descartada: "${d.candidateFront.split('\n')[0].slice(0, 90)}" ≈ "${d.matchedWith.split('\n')[0].slice(0, 90)}"`);
+              }
             }
 
             if (uniqueCards.length > 0) {
