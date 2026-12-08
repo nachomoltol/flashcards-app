@@ -129,7 +129,7 @@ export function buildInterleavedCombinedQueue<T extends CardQueueItem>(
   const variedNewCards = shuffleQueueItems(newCards);
 
   // 3. Aplicar Round-Robin entre mazos tanto para repasos vencidos como para tarjetas nuevas,
-  //    e intercalarlos con proporción equilibrada (1:1 en carga normal, 2:1 si hay >= 20 repasos).
+  //    e intercalarlos con proporción equilibrada (siempre 1:1).
   const interleavedDueReviews = interleaveCardsByDeck(orderedDueReviews, deckOrder);
   const interleavedNewCards = interleaveCardsByDeck(variedNewCards, deckOrder);
   const reviewsPerNew = getBalancedReviewsPerNew(interleavedDueReviews.length);
