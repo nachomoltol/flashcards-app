@@ -1373,7 +1373,16 @@ function processGeneratedCards(
             }
           }
 
-          if (bestIdx !== correctIdx && maxScore > 0) {
+          // Solo se cambia la respuesta elegida por la IA si la justificación la descarta de forma expresa
+          // o ni siquiera menciona sus palabras clave (p. ej. «la planta» cuando la opción es «La planta del edificio»).
+          // Así una opción citada de pasada como contraste no sustituye a la correcta.
+          const contentWords = (text: string) => normalizeForMatch(text).split(' ').filter((w) => w.length > 3);
+          const chosenWords = contentWords(rawOpts[correctIdx]);
+          const chosenSupport = chosenWords.length
+            ? chosenWords.filter((w) => justNorm.includes(w)).length / chosenWords.length
+            : 0;
+          const chosenRejected = scores[correctIdx] < 0 || chosenSupport < 0.5;
+          if (bestIdx !== correctIdx && maxScore > 0 && chosenRejected) {
             correctIdx = bestIdx;
             card.correct_option_index = correctIdx;
           }
