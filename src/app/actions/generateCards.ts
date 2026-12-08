@@ -4113,7 +4113,7 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
           }
 
           if (pageCandidateCards.length > 0) {
-            const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
+            const { uniqueCards, duplicateCount, duplicatesRemoved } = await deduplicateCandidateCards({
               candidateCards: pageCandidateCards,
               existingCards: accumulatedHistory,
               apiKey,
@@ -4126,6 +4126,9 @@ META DE EXTRACCIÓN ('standard_content'): Entre 20 y 25 tarjetas sustanciales po
               console.log(
                 `[Bucle Acumulador Backend - Modo Estudio] Página ${currentPage}: Gatekeeper léxico filtró ${duplicateCount} duplicados.`
               );
+              for (const d of duplicatesRemoved.slice(0, 15)) {
+                console.log(`  · Descartada: "${d.candidateFront.split('\n')[0].slice(0, 90)}" ≈ "${d.matchedWith.split('\n')[0].slice(0, 90)}"`);
+              }
             }
 
             if (uniqueCards.length > 0) {
@@ -5045,7 +5048,7 @@ ${currentPageText}` },
           }
 
           if (pageCandidateCards.length > 0) {
-            const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
+            const { uniqueCards, duplicateCount, duplicatesRemoved } = await deduplicateCandidateCards({
               candidateCards: pageCandidateCards,
               existingCards: accumulatedHistory,
               apiKey,
@@ -5058,6 +5061,9 @@ ${currentPageText}` },
               console.log(
                 `[Bucle Acumulador Backend DOCX - Modo Estudio] Página Virtual ${currentPage}: Gatekeeper léxico filtró ${duplicateCount} duplicados.`
               );
+              for (const d of duplicatesRemoved.slice(0, 15)) {
+                console.log(`  · Descartada: "${d.candidateFront.split('\n')[0].slice(0, 90)}" ≈ "${d.matchedWith.split('\n')[0].slice(0, 90)}"`);
+              }
             }
 
             if (uniqueCards.length > 0) {
