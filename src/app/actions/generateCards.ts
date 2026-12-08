@@ -348,6 +348,10 @@ function docenteAlreadyAskedNote(cards: GeneratedCard[]): string {
   return ` PREGUNTAS YA HECHAS EN PARTES ANTERIORES DE ESTE EXAMEN (no vuelvas a preguntar esos conceptos ni sus temas; dedica este bloque a los apartados que aún no tienen pregunta): ${list}`;
 }
 
+/** Modos de estudio (teórico y práctico): un concepto, una tarjeta. Vale para cualquier materia. */
+const STUDY_ONE_CONCEPT_ONCE =
+  ' UN CONCEPTO, UNA TARJETA: no hagas dos tarjetas cuya respuesta sea el mismo concepto o dato (aunque cambies el caso o la redacción), ni repitas conceptos de la lista de ya evaluados. Las opciones incorrectas deben ser conceptos vecinos y creíbles de la misma materia, nunca opciones de otra disciplina o absurdas.';
+
 const DOCENTE_TABLE_NOTES_REMINDER =
   ' No preguntes por notas al pie, aclaraciones de cómo se ha hecho una tabla, categorías de una tabla ni datos de formato (por ejemplo, qué incluye una columna o en qué rango se agrupa una categoría): pregunta por el contenido que un alumno debe saber.';
 
@@ -3864,18 +3868,18 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de esta pági
 
           const practicalInstruction = isPracticalMode
             ? `ENFOQUE OBLIGATORIO: MODO PRÁCTICO Y SITUACIONAL (PROBLEM-BASED LEARNING).
-Transforma cada concepto o hecho identificado en "inventario_factual" en un supuesto del mundo real, escenario de toma de decisiones o problema aplicado. Queda terminantemente PROHIBIDO formular preguntas teóricas directas o definiciones de manual, y queda prohibido omitir conceptos sustanciales del inventario.`
-            : `Extrae todos los conceptos clave, datos precisos, normativas o hechos únicos posibles basándote en el inventario_factual.`;
+Transforma cada concepto o hecho identificado en "inventario_factual" en un supuesto aplicado: el caso debe dar pistas concretas (lo que se observa, se mide, se elige o sucede) y la pregunta debe obligar a USAR el concepto para identificar, decidir, predecir o explicar algo. PROHIBIDO el caso decorativo: si quitas el personaje y la pregunta sigue siendo «¿qué es / qué define X?», no es práctica; reformúlala (por ejemplo, describe las características de algo y pregunta qué es, o plantea una situación y pregunta qué ocurrirá o qué conviene hacer). La respuesta correcta no debe copiar la definición del libro. Usa contextos propios de la materia del documento. No omitas conceptos sustanciales del inventario.${STUDY_ONE_CONCEPT_ONCE}`
+            : `Extrae todos los conceptos clave, datos precisos, normativas o hechos únicos posibles basándote en el inventario_factual.${STUDY_ONE_CONCEPT_ONCE}`;
 
           const pageClassificationInstruction = isExhaustiveMode
             ? `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
 - "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. En Modo Exhaustivo, no te limites a 1 o 2 tarjetas: extrae entre 6 y 12 tarjetas sustanciales con sentido práctico y de estudio (comparaciones por condición/grupo, extremos superiores e inferiores más relevantes, patrones generales y notas al pie sustanciales).
-- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro.`
+- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`
             : `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
 - "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. Si es catálogo masivo, extrae como máximo 1 o 2 tarjetas conceptuales sobre el principio organizativo general o los extremos más notables.
-- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro.`;
+- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`;
 
           let pageUserPrompt = '';
           if (isFocusActive) {
@@ -4725,18 +4729,18 @@ DEBES explorar conceptos, relaciones, celdas de tablas o párrafos de esta pági
 
           const practicalInstructionWord = isPracticalMode
             ? `ENFOQUE OBLIGATORIO: MODO PRÁCTICO Y SITUACIONAL (PROBLEM-BASED LEARNING).
-Transforma cada concepto o hecho identificado en "inventario_factual" en un supuesto del mundo real, escenario de toma de decisiones o problema aplicado. Queda terminantemente PROHIBIDO formular preguntas teóricas directas o definiciones de manual, y queda prohibido omitir conceptos sustanciales del inventario.`
-            : `Extrae todos los conceptos clave, datos precisos, normativas o hechos únicos posibles basándote en el inventario_factual.`;
+Transforma cada concepto o hecho identificado en "inventario_factual" en un supuesto aplicado: el caso debe dar pistas concretas (lo que se observa, se mide, se elige o sucede) y la pregunta debe obligar a USAR el concepto para identificar, decidir, predecir o explicar algo. PROHIBIDO el caso decorativo: si quitas el personaje y la pregunta sigue siendo «¿qué es / qué define X?», no es práctica; reformúlala (por ejemplo, describe las características de algo y pregunta qué es, o plantea una situación y pregunta qué ocurrirá o qué conviene hacer). La respuesta correcta no debe copiar la definición del libro. Usa contextos propios de la materia del documento. No omitas conceptos sustanciales del inventario.${STUDY_ONE_CONCEPT_ONCE}`
+            : `Extrae todos los conceptos clave, datos precisos, normativas o hechos únicos posibles basándote en el inventario_factual.${STUDY_ONE_CONCEPT_ONCE}`;
 
           const pageClassificationInstructionWord = isExhaustiveMode
             ? `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
 - "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. En Modo Exhaustivo, no te limites a 1 o 2 tarjetas: extrae entre 6 y 12 tarjetas sustanciales con sentido práctico y de estudio (comparaciones por condición/grupo, extremos superiores e inferiores más relevantes, patrones generales y notas al pie sustanciales).
-- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro.`
+- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`
             : `\nClasifica obligatoriamente la página en "page_classification":
 - "standard_content": página con contenido teórico, explicaciones, conceptos, fórmulas, texto continuo estándar O tablas conceptuales/comparativas (clasificaciones, patologías, mecanismos, enzimas, diferencias clave). En estas páginas se extrae con la densidad completa indicada.
 - "catalog_table_only": la página contiene de forma casi exclusiva una tabla de catálogo masivo, directorio o baremo numérico de consulta de decenas de elementos sin prosa explicativa. Si es catálogo masivo, extrae como máximo 1 o 2 tarjetas conceptuales sobre el principio organizativo general o los extremos más notables.
-- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro.`;
+- "review_or_case_exercises": la página contiene preguntas de repaso, cuestionarios de autoevaluación, ejercicios finales de capítulo o casos de estudio de discusión del libro. Si es esta sección, devuelve un array vacío [] en "cards" para no duplicar preguntas del libro. Usa también esta clasificación, con "cards" vacío, si la página es una portada de unidad o de capítulo, un índice o un mapa de contenidos que solo enumera títulos de apartados (su contenido se pregunta en las páginas donde se explica).`;
 
           const isFocusActiveWord = Boolean(focusInstruction && focusInstruction.trim().length > 0);
           const isTableFocusWord = isFocusActiveWord && /\b(tabla|cuadro|\d)\b/i.test(focusInstruction);
