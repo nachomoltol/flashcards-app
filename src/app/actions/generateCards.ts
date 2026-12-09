@@ -3338,6 +3338,7 @@ export async function generateCardsFromDocumentAction(
       else if (ext === 'mp3') normalizedMime = 'audio/mpeg';
       else if (ext === 'wav') normalizedMime = 'audio/wav';
       else if (ext === 'm4a') normalizedMime = 'audio/mp4';
+      else if (ext === 'ogg') normalizedMime = 'audio/ogg';
       else if (ext === 'mp4') normalizedMime = 'video/mp4';
       else if (ext === 'mov') normalizedMime = 'video/quicktime';
       else if (ext === 'webm') normalizedMime = 'video/webm';

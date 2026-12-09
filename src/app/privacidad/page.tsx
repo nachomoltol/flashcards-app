@@ -151,6 +151,17 @@ export default function PrivacidadPage() {
               <li className="p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 text-slate-800 text-sm flex items-start gap-2.5">
                 <span className="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0" />
                 <span>
+                  <strong>Grabaciones de audio y archivos multimedia:</strong> el micrófono solo se
+                  usa cuando pulsas «Grabar clase». La grabación, igual que cualquier audio o vídeo
+                  que subas, se envía a la IA de Google (Gemini) únicamente para crear tus tarjetas.
+                  Se borra de Google al terminar cada generación y de nuestro almacenamiento cuando
+                  acabas o, como máximo, a las pocas horas. Asegúrate de contar con el permiso de
+                  quien imparte la clase antes de grabarla.
+                </span>
+              </li>
+              <li className="p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 text-slate-800 text-sm flex items-start gap-2.5">
+                <span className="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0" />
+                <span>
                   <strong>Datos publicitarios y de dispositivo (Plan Gratuito):</strong>{' '}
                   Identificadores de publicidad del dispositivo (como el ID de publicidad de Google /
                   AAID) e interacciones con anuncios a través de Google AdMob, sujetos a tu
