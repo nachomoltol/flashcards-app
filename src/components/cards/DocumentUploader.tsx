@@ -17,6 +17,7 @@ import { cleanupUploadedDocument } from '@/lib/storageCleanup';
 import { purgeExpiredDocumentsAction } from '@/app/actions/storageCleanup';
 import { InfoTooltip } from './InfoTooltip';
 import { detectPlatform } from '@/lib/platform';
+import { ClassRecorder, isClassRecordingSupported } from '@/components/cards/ClassRecorder';
 import { getClientDeviceId } from '@/lib/deviceId';
 
 interface DocumentUploaderProps {
@@ -41,7 +42,7 @@ interface FileTypeInfo {
   mime: string;
 }
 
-const SUPPORTED_EXTENSIONS = ['.pdf', '.docx', '.doc', '.mp3', '.wav', '.m4a', '.mp4', '.mov', '.webm', '.txt'];
+const SUPPORTED_EXTENSIONS = ['.pdf', '.docx', '.doc', '.mp3', '.wav', '.m4a', '.ogg', '.mp4', '.mov', '.webm', '.txt'];
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50MB matching Supabase bucket limit
 
 // Helper para identificar la categoría visual del archivo
@@ -78,10 +79,8 @@ function getFileTypeInfo(file: File): FileTypeInfo {
     };
   }
   if (
-    ext === '.mp4' ||
-    ext === '.mov' ||
-    ext === '.webm' ||
-    file.type.startsWith('video/')
+    !file.type.startsWith('audio/') &&
+    (ext === '.mp4' || ext === '.mov' || ext === '.webm' || file.type.startsWith('video/'))
   ) {
     const isMov = ext === '.mov' || file.type === 'video/quicktime';
     const isWebm = ext === '.webm' || file.type === 'video/webm';
@@ -95,15 +94,33 @@ function getFileTypeInfo(file: File): FileTypeInfo {
       mime: isMov ? 'video/quicktime' : isWebm ? 'video/webm' : 'video/mp4',
     };
   }
-  if (ext === '.mp3' || ext === '.wav' || ext === '.m4a' || file.type.startsWith('audio/')) {
+  if (ext === '.mp3' || ext === '.wav' || ext === '.m4a' || ext === '.ogg' || file.type.startsWith('audio/')) {
     return {
       category: 'audio',
-      label: ext === '.wav' ? 'Audio WAV' : ext === '.m4a' ? 'Audio M4A' : 'Audio MP3',
+      label:
+        ext === '.wav'
+          ? 'Audio WAV'
+          : ext === '.m4a'
+            ? 'Audio M4A'
+            : ext === '.ogg'
+              ? 'Audio OGG'
+              : ext === '.webm'
+                ? 'Audio WebM'
+                : 'Audio MP3',
       badgeBg: 'bg-emerald-500/15',
       badgeText: 'text-emerald-400',
       borderCol: 'border-emerald-500/30',
       iconBg: 'bg-emerald-500/20 text-emerald-300',
-      mime: ext === '.wav' ? 'audio/wav' : ext === '.m4a' ? 'audio/mp4' : 'audio/mpeg',
+      mime:
+        ext === '.wav'
+          ? 'audio/wav'
+          : ext === '.m4a'
+            ? 'audio/mp4'
+            : ext === '.ogg'
+              ? 'audio/ogg'
+              : ext === '.webm'
+                ? 'video/webm'
+                : 'audio/mpeg',
     };
   }
   return {
@@ -120,6 +137,7 @@ function getFileTypeInfo(file: File): FileTypeInfo {
 function isVideoFile(file: File | null): boolean {
   if (!file) return false;
   const name = file.name.toLowerCase();
+  if (file.type.startsWith('audio/')) return false;
   return /\.(mp4|mov|webm)$/.test(name) || file.type.startsWith('video/');
 }
 
@@ -333,6 +351,11 @@ export function DocumentUploader({
 
   // Estatus de suscripción PRO / VIP del usuario
   const [isPro, setIsPro] = useState(false);
+  // Grabar clase: solo donde el navegador puede grabar y fuera de la app de iPhone (allí se sube el archivo)
+  const [canRecordClass, setCanRecordClass] = useState(false);
+  useEffect(() => {
+    setCanRecordClass(isClassRecordingSupported() && !detectPlatform().isNativeIOS);
+  }, []);
 
   // Mensajes de progreso dinámicos durante la generación con IA para evitar sensación de congelamiento
   const [analyzingPhaseIndex, setAnalyzingPhaseIndex] = useState<number>(0);
@@ -446,7 +469,7 @@ export function DocumentUploader({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileSelection = useCallback(async (file: File) => {
+  const handleFileSelection = useCallback(async (file: File, knownDurationSeconds?: number) => {
     setErrorMessage(null);
     setPdfTotalPages(null);
     setDocxTotalPages(null);
@@ -517,7 +540,7 @@ export function DocumentUploader({
 
     // Audio/vídeo: el navegador lee la duración para poder recorrerlo por tramos
     if (isAudio || isVideo) {
-      const durationSeconds = await readMediaDurationSeconds(file);
+      const durationSeconds = knownDurationSeconds ?? (await readMediaDurationSeconds(file));
       if (durationSeconds) setMediaDuration(durationSeconds);
     }
 
@@ -712,6 +735,9 @@ export function DocumentUploader({
           uploadContentType = 'video/webm';
         } else if (fileExt === '.m4a') {
           uploadContentType = 'audio/mp4';
+        } else if (fileExt === '.ogg') {
+          // El almacenamiento no admite audio/ogg: se sube como binario y el servidor lo reconoce por la extensión
+          uploadContentType = 'application/octet-stream';
         } else if (!uploadContentType) {
           uploadContentType = fileInfo.mime || 'application/octet-stream';
         }
@@ -1813,7 +1839,8 @@ export function DocumentUploader({
           {currentStep === 1 && (
             <div className="space-y-4 animate-in fade-in duration-150">
               {!selectedFile ? (
-                /* Drag and drop zone */
+                <>
+                {/* Drag and drop zone */}
                 <div
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
@@ -1863,7 +1890,7 @@ export function DocumentUploader({
                         Word (.docx, .doc)
                       </span>
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
-                        Audio (.mp3, .wav, .m4a)
+                        Audio (.mp3, .wav, .m4a, .ogg)
                         <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-amber-500 text-white leading-none">PRO</span>
                       </span>
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/25 text-purple-700 dark:text-purple-300 inline-flex items-center gap-1">
@@ -1900,9 +1927,29 @@ export function DocumentUploader({
                           {t('ai_uploader.video_hint_audio', 'o sube el archivo de audio en .mp3')}
                         </span>
                       </p>
+                      <p className="text-[11px] text-emerald-800 dark:text-emerald-300/95 font-medium flex items-center justify-center gap-1.5">
+                        <span>🎙️</span>
+                        <span>
+                          {isEn
+                            ? 'Recorded your class? Upload it as it is: phone voice memos (.m4a), .mp3, .wav or .ogg.'
+                            : '¿Has grabado tu clase? Súbela tal cual: notas de voz del móvil (.m4a), .mp3, .wav u .ogg.'}
+                        </span>
+                      </p>
                     </div>
                   </div>
                 </div>
+                {canRecordClass && (
+                  <ClassRecorder
+                    isEn={isEn}
+                    isPro={isPro}
+                    disabled={isBusy}
+                    onRequirePro={() => openProModal(false, 'audio')}
+                    onRecorded={(file, durationSeconds) => {
+                      void handleFileSelection(file, durationSeconds);
+                    }}
+                  />
+                )}
+                </>
               ) : (
                 /* Selected File Card */
                 <div className="space-y-4">
