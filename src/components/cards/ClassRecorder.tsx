@@ -1,6 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  clearLastRecording,
+  loadLastRecording,
+  saveLastRecording,
+  type SavedRecording,
+} from '@/lib/savedRecording';
 
 /**
  * Grabadora de clase dentro de la app (web y Android).
@@ -80,6 +86,18 @@ export function ClassRecorder({ isEn, isPro, disabled, onRequirePro, onRecorded 
   const [bytes, setBytes] = useState(0);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [saved, setSaved] = useState<SavedRecording | null>(null);
+
+  // Si quedó una grabación guardada en este dispositivo (generación fallida o ventana cerrada), se ofrece recuperarla
+  useEffect(() => {
+    let cancelled = false;
+    void loadLastRecording().then((rec) => {
+      if (!cancelled && rec) setSaved(rec);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -150,6 +168,10 @@ export function ClassRecorder({ isEn, isPro, disabled, onRequirePro, onRecorded 
       stopReasonRef.current = null;
     }
     const file = new File(chunks, buildFileName(type.ext), { type: type.base });
+    // Copia de seguridad solo en este dispositivo, por si falla la generación
+    void saveLastRecording(file, durationSeconds).then(() => {
+      setSaved({ file, durationSeconds, savedAt: Date.now() });
+    });
     onRecorded(file, durationSeconds);
   }, [isEn, onRecorded, releaseWakeLock, stopTracks]);
 
@@ -360,6 +382,35 @@ export function ClassRecorder({ isEn, isPro, disabled, onRequirePro, onRecorded 
         </p>
         {errorText && <p className="text-[11px] text-rose-700 dark:text-rose-300 text-center">{errorText}</p>}
         {notice && <p className="text-[11px] text-amber-800 dark:text-amber-300 text-center">{notice}</p>}
+        {saved && (
+          <div className="p-3 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/20 space-y-2">
+            <p className="text-[11px] text-amber-900 dark:text-amber-200">
+              {isEn
+                ? `You have a saved recording (${formatClock(saved.durationSeconds)}, ${(saved.file.size / (1024 * 1024)).toFixed(1)} MB). It is kept only on this device and deleted once your cards are created, or after 48 hours.`
+                : `Tienes una grabación guardada (${formatClock(saved.durationSeconds)}, ${(saved.file.size / (1024 * 1024)).toFixed(1)} MB). Solo está en este dispositivo y se borra cuando se crean las tarjetas o a las 48 horas.`}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onRecorded(saved.file, saved.durationSeconds)}
+                className="flex-1 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white disabled:opacity-50 cursor-pointer"
+              >
+                {isEn ? 'Use this recording' : 'Usar esta grabación'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void clearLastRecording();
+                  setSaved(null);
+                }}
+                className="flex-1 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 cursor-pointer"
+              >
+                {isEn ? 'Delete it' : 'Borrarla'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
