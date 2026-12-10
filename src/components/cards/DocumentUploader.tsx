@@ -18,6 +18,7 @@ import { purgeExpiredDocumentsAction } from '@/app/actions/storageCleanup';
 import { InfoTooltip } from './InfoTooltip';
 import { detectPlatform } from '@/lib/platform';
 import { ClassRecorder, isClassRecordingSupported } from '@/components/cards/ClassRecorder';
+import { clearLastRecording } from '@/lib/savedRecording';
 import { getClientDeviceId } from '@/lib/deviceId';
 
 interface DocumentUploaderProps {
@@ -1015,6 +1016,11 @@ export function DocumentUploader({
         }
 
         setStatus('success');
+
+        // La copia de seguridad de la grabación ya no hace falta cuando se han generado todas las tarjetas
+        if ((mediaFinished || !mediaSegmented) && selectedFile && /^clase-\d{4}-/.test(selectedFile.name)) {
+          void clearLastRecording();
+        }
 
         if (onSuccess) {
           onSuccess(generatedCards.length);
