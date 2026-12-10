@@ -155,7 +155,7 @@ export default function PrivacidadPage() {
                   usa cuando pulsas «Grabar clase». La grabación, igual que cualquier audio o vídeo
                   que subas, se envía a la IA de Google (Gemini) únicamente para crear tus tarjetas.
                   Se borra de Google al terminar cada generación y de nuestro almacenamiento cuando
-                  acabas o, como máximo, a las pocas horas. Asegúrate de contar con el permiso de
+                  acabas o, como máximo, en un día gracias a un borrado automático. Asegúrate de contar con el permiso de
                   quien imparte la clase antes de grabarla.
                 </span>
               </li>

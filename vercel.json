@@ -1,4 +1,7 @@
 {
+  "crons": [
+    { "path": "/api/cron/purge-documents", "schedule": "0 4 * * *" }
+  ],
   "functions": {
     "src/app/**/*": {
       "maxDuration": 300
