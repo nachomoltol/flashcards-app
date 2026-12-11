@@ -18,7 +18,7 @@ import { purgeExpiredDocumentsAction } from '@/app/actions/storageCleanup';
 import { InfoTooltip } from './InfoTooltip';
 import { detectPlatform } from '@/lib/platform';
 import { ClassRecorder, isClassRecordingSupported } from '@/components/cards/ClassRecorder';
-import { clearLastRecording } from '@/lib/savedRecording';
+import { clearLastRecording, exportRecording } from '@/lib/savedRecording';
 import { getClientDeviceId } from '@/lib/deviceId';
 
 interface DocumentUploaderProps {
@@ -312,6 +312,7 @@ export function DocumentUploader({
     'idle' | 'uploading' | 'analyzing' | 'saving' | 'success' | 'error'
   >('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [successCount, setSuccessCount] = useState<number>(0);
   const [coreExhausted, setCoreExhausted] = useState<boolean>(false);
   const [isMeticulousPhase, setIsMeticulousPhase] = useState<boolean>(
@@ -2026,6 +2027,38 @@ export function DocumentUploader({
                             </button>
                           )}
                         </div>
+                        {/^clase-\d{4}-/.test(selectedFile.name) && (
+                          <div className="space-y-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                const result = await exportRecording(selectedFile);
+                                setExportNotice(
+                                  result === 'shared'
+                                    ? isEn
+                                      ? 'Done. Choose where to keep the audio (Files, Drive...).'
+                                      : 'Hecho. Elige dónde guardar el audio (Archivos, Drive...).'
+                                    : result === 'downloaded'
+                                      ? isEn
+                                        ? 'Downloaded. Look for it in your Downloads folder.'
+                                        : 'Descargado. Búscalo en la carpeta Descargas.'
+                                      : result === 'failed'
+                                        ? isEn
+                                          ? 'Could not save it from here. Keep this window open and generate the cards.'
+                                          : 'No se ha podido guardar desde aquí. Mantén esta ventana abierta y genera las tarjetas.'
+                                        : null
+                                );
+                              }}
+                              className="w-full py-2 rounded-xl text-xs font-semibold bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition cursor-pointer disabled:opacity-50"
+                            >
+                              {isEn ? '💾 Save the audio on my phone' : '💾 Guardar el audio en el móvil'}
+                            </button>
+                            {exportNotice && (
+                              <p className="text-[11px] text-neutral-600 dark:text-neutral-400 text-center">{exportNotice}</p>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
