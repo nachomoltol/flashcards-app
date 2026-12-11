@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 /**
  * Copia de seguridad de la última grabación de clase, guardada SOLO en el propio dispositivo
  * (IndexedDB del navegador). Nunca se sube a ningún servidor desde aquí.
@@ -95,4 +97,41 @@ export async function loadLastRecording(): Promise<SavedRecording | null> {
 
 export async function clearLastRecording(): Promise<void> {
   await run('readwrite', (store) => store.delete(KEY));
+}
+
+/**
+ * Entrega la grabación al usuario para que la guarde fuera de la app:
+ * 1) hoja de compartir del móvil (Guardar en Archivos, Drive, WhatsApp...) si el navegador la admite con archivos;
+ * 2) si no, descarga normal del navegador.
+ * Devuelve 'cancelled' si el usuario cierra la hoja de compartir.
+ */
+export async function exportRecording(file: File): Promise<'shared' | 'downloaded' | 'cancelled' | 'failed'> {
+  try {
+    const nav = navigator as Navigator & {
+      canShare?: (data: { files: File[] }) => boolean;
+      share?: (data: { files: File[]; title?: string }) => Promise<void>;
+    };
+    if (nav.share && nav.canShare && nav.canShare({ files: [file] })) {
+      try {
+        await nav.share({ files: [file], title: file.name });
+        return 'shared';
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+        // si falla la hoja de compartir, se intenta la descarga
+      }
+    }
+    // En la app nativa la descarga por enlace no funciona en el WebView: no se simula un éxito que no existe
+    if (Capacitor.isNativePlatform()) return 'failed';
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return 'downloaded';
+  } catch {
+    return 'failed';
+  }
 }
