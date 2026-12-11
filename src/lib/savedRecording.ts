@@ -120,8 +120,34 @@ export async function exportRecording(file: File): Promise<'shared' | 'downloade
         // si falla la hoja de compartir, se intenta la descarga
       }
     }
-    // En la app nativa la descarga por enlace no funciona en el WebView: no se simula un éxito que no existe
-    if (Capacitor.isNativePlatform()) return 'failed';
+    // App nativa: el WebView no permite descargas por enlace. Se escribe el archivo en la caché de la app
+    // y se abre la hoja de compartir de Android (Guardar en Archivos / Drive / WhatsApp...).
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+          import('@capacitor/filesystem'),
+          import('@capacitor/share'),
+        ]);
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+        const written = await Filesystem.writeFile({
+          path: file.name,
+          data: base64,
+          directory: Directory.Cache,
+        });
+        await Share.share({ title: file.name, files: [written.uri], dialogTitle: file.name });
+        return 'shared';
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (/cancel/i.test(message)) return 'cancelled';
+        return 'failed';
+      }
+    }
     const url = URL.createObjectURL(file);
     const a = document.createElement('a');
     a.href = url;
