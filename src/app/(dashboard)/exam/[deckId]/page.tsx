@@ -161,7 +161,7 @@ export default function ExamPage({ params }: ExamPageProps) {
 
   // 3. ESTADO: SIMULACRO ACTIVO EN CURSO
   return (
-    <div className="w-full max-w-5xl mx-auto h-full flex flex-col justify-between p-2 sm:p-4 md:p-6 pb-safe overflow-hidden animate-in fade-in duration-200">
+    <div className="w-full max-w-5xl mx-auto h-full flex flex-col justify-between p-2 sm:p-4 md:p-6 pt-[calc(var(--sat,0px)+0.5rem)] md:pt-6 pb-safe overflow-hidden animate-in fade-in duration-200">
       {/* Top Exam Header */}
       <div className="shrink-0 pb-2 border-b border-neutral-200 dark:border-neutral-800 space-y-2">
         <div className="flex items-center justify-between gap-2">
