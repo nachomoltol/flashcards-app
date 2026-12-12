@@ -1853,7 +1853,7 @@ export function DocumentUploader({
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
                   onClick={() => fileInputRef.current?.click()}
-                  className={`relative cursor-pointer rounded-2xl border-2 border-dashed p-6 sm:p-8 text-center transition-all duration-200 group ${
+                  className={`relative cursor-pointer rounded-2xl border-2 border-dashed p-3 sm:p-8 text-center transition-all duration-200 group ${
                     isDragging
                       ? 'border-violet-500 bg-violet-600/10 scale-[1.01] shadow-xl shadow-violet-900/20'
                       : 'border-neutral-300 dark:border-neutral-800 hover:border-violet-500/60 bg-neutral-50/70 dark:bg-neutral-950/60 hover:bg-neutral-100/80 dark:hover:bg-neutral-900/40'
@@ -1861,9 +1861,9 @@ export function DocumentUploader({
                 >
                   <div className="absolute inset-0 rounded-2xl bg-gradient-to-b from-violet-600/5 to-transparent pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity" />
 
-                  <div className="relative z-10 flex flex-col items-center justify-center space-y-3">
+                  <div className="relative z-10 flex flex-col items-center justify-center space-y-2 sm:space-y-3">
                     <div
-                      className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-110 shadow-sm ${
+                      className={`hidden sm:flex w-12 h-12 sm:w-14 sm:h-14 rounded-2xl items-center justify-center transition-transform duration-200 group-hover:scale-110 shadow-sm ${
                         isDragging
                           ? 'bg-violet-600 text-white shadow-violet-600/30'
                           : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-violet-600 dark:text-violet-400 group-hover:text-violet-500 group-hover:border-violet-500/40'
@@ -1889,7 +1889,10 @@ export function DocumentUploader({
                     </div>
 
                     {/* Formats Pills */}
-                    <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 sm:pt-2">
+                    <p className="sm:hidden text-[10px] font-mono text-neutral-500 dark:text-neutral-400">
+                      PDF · Word · Audio (PRO) · Vídeo (PRO) · TXT
+                    </p>
+                    <div className="hidden sm:flex flex-wrap items-center justify-center gap-1.5 pt-1 sm:pt-2">
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300">
                         PDF (.pdf)
                       </span>
@@ -1910,10 +1913,10 @@ export function DocumentUploader({
                     </div>
 
                     <div className="space-y-1.5 pt-1">
-                      <span className="text-[10px] text-neutral-500 block">
+                      <span className="hidden sm:block text-[10px] text-neutral-500">
                         {t('ai_uploader.max_file_size', 'Tamaño máximo por archivo: 50 MB • Almacenamiento privado seguro con Supabase RLS')}
                       </span>
-                      <p className="text-[11px] text-amber-800 dark:text-amber-300/95 font-medium flex items-center justify-center gap-1.5">
+                      <p className="hidden sm:flex text-[11px] text-amber-800 dark:text-amber-300/95 font-medium items-center justify-center gap-1.5">
                         <span>💡</span>
                         <span>
                           {t('ai_uploader.video_hint', 'Para vídeos o clases grabadas,')}{' '}
@@ -1934,7 +1937,7 @@ export function DocumentUploader({
                           {t('ai_uploader.video_hint_audio', 'o sube el archivo de audio en .mp3')}
                         </span>
                       </p>
-                      <p className="text-[11px] text-emerald-800 dark:text-emerald-300/95 font-medium flex items-center justify-center gap-1.5">
+                      <p className="hidden sm:flex text-[11px] text-emerald-800 dark:text-emerald-300/95 font-medium items-center justify-center gap-1.5">
                         <span>🎙️</span>
                         <span>
                           {isEn

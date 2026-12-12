@@ -23,6 +23,7 @@ import {
   Menu as MenuIcon,
   X as XIcon,
   Home as HomeIcon,
+  Mic,
 } from 'lucide-react';
 import { WelcomeTutorial } from '@/components/onboarding/WelcomeTutorial';
 import { ProModal } from '@/components/subscription/ProModal';
@@ -417,6 +418,20 @@ export default function DashboardLayout({
                 </button>
 
                 {/* 5. Política de Privacidad */}
+                <a
+                  href="https://drive.google.com/drive/search?q=clase%20type%3Aaudio"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setIsMobileUserMenuOpen(false)}
+                  className="w-full flex items-center justify-between px-2.5 py-2 text-xs font-medium rounded-xl text-neutral-700 dark:text-neutral-200 hover:text-neutral-950 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800/80 transition-colors group text-left"
+                  role="menuitem"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Mic className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
+                    <span>{t('nav.my_class_audios', 'Mis audios de clase (Drive)')}</span>
+                  </span>
+                </a>
+
                 <Link
                   href="/privacidad"
                   onClick={() => setIsMobileUserMenuOpen(false)}
@@ -610,6 +625,20 @@ export default function DashboardLayout({
             </button>
 
             {/* Política de Privacidad */}
+            <a
+              href="https://drive.google.com/drive/search?q=clase%20type%3Aaudio"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setMobileMenuOpen(false)}
+              className="w-full flex items-center justify-between px-2.5 py-2 text-xs font-medium rounded-xl text-neutral-700 dark:text-neutral-200 hover:text-neutral-950 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800/80 transition-colors group text-left"
+              role="menuitem"
+            >
+              <span className="flex items-center gap-2.5">
+                <Mic className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
+                <span>{t('nav.my_class_audios', 'Mis audios de clase (Drive)')}</span>
+              </span>
+            </a>
+
             <Link
               href="/privacidad"
               onClick={() => setMobileMenuOpen(false)}
@@ -819,6 +848,20 @@ export default function DashboardLayout({
               </button>
 
               {/* 5. Política de Privacidad */}
+              <a
+                href="https://drive.google.com/drive/search?q=clase%20type%3Aaudio"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setIsUserMenuOpen(false)}
+                className="w-full flex items-center justify-between px-2.5 py-2 text-xs font-medium rounded-xl text-neutral-700 dark:text-neutral-200 hover:text-neutral-950 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800/80 transition-colors group text-left"
+                role="menuitem"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Mic className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
+                  <span>{t('nav.my_class_audios', 'Mis audios de clase (Drive)')}</span>
+                </span>
+              </a>
+
               <Link
                 href="/privacidad"
                 onClick={() => setIsUserMenuOpen(false)}
