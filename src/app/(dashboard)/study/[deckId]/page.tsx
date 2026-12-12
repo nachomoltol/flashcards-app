@@ -774,7 +774,7 @@ export default function StudyPage({ params }: StudyPageProps) {
   ];
 
   return (
-    <div style={getDeckColorStyles(currentDeck?.color)} className="w-full max-w-3xl mx-auto h-[100dvh] md:h-full max-h-[100dvh] flex flex-col justify-between p-2.5 sm:p-4 md:p-6 overflow-hidden animate-in fade-in duration-200">
+    <div style={getDeckColorStyles(currentDeck?.color)} className="w-full max-w-3xl mx-auto h-[100dvh] md:h-full max-h-[100dvh] flex flex-col justify-between p-2.5 sm:p-4 md:p-6 overflow-hidden pt-[calc(var(--sat,0px)+0.625rem)] pb-[calc(var(--sab,0px)+0.625rem)] md:pt-6 md:pb-6 animate-in fade-in duration-200">
       {/* Top Header & Session Counters */}
       <div className="shrink-0 space-y-2 pb-2">
         <div className="flex items-center justify-between gap-3">

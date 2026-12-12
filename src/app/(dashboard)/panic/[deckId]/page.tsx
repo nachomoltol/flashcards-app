@@ -466,7 +466,7 @@ export default function PanicPage({ params }: PanicPageProps) {
 
   // 3. ESTADO: SESIÓN ACTIVA DE REPASO RÁPIDO
   return (
-    <div className="w-full max-w-4xl mx-auto min-h-screen md:min-h-0 md:h-full flex flex-col justify-between p-3 sm:p-5 md:p-6 pb-24 sm:pb-8 overflow-y-auto md:overflow-hidden animate-in fade-in duration-200">
+    <div className="w-full max-w-4xl mx-auto min-h-screen md:min-h-0 md:h-full flex flex-col justify-between p-3 sm:p-5 md:p-6 pt-[calc(var(--sat,0px)+0.75rem)] md:pt-6 pb-24 sm:pb-8 overflow-y-auto md:overflow-hidden animate-in fade-in duration-200">
       {/* Top Header */}
       <div className="shrink-0 pb-3 border-b border-neutral-200 dark:border-neutral-800 space-y-2">
         <div className="flex items-center justify-between gap-2">

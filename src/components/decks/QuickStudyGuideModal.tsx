@@ -1197,7 +1197,7 @@ export function QuickStudyGuideModal({
       {/* Estilos para impresión limpia de alta definición (@media print) */}
       <style>{STUDY_GUIDE_PRINT_CSS}</style>
 
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] pb-[calc(env(safe-area-inset-bottom,0px)+0.5rem)] pl-[calc(env(safe-area-inset-left,0px)+0.5rem)] pr-[calc(env(safe-area-inset-right,0px)+0.5rem)] bg-black/80 backdrop-blur-md animate-in fade-in duration-200 modal-backdrop-print-fix">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 pt-[calc(var(--sat,0px)+0.5rem)] pb-[calc(var(--sab,0px)+0.5rem)] pl-[calc(var(--sal,0px)+0.5rem)] pr-[calc(var(--sar,0px)+0.5rem)] bg-black/80 backdrop-blur-md animate-in fade-in duration-200 modal-backdrop-print-fix">
         <div
           className="w-full max-w-5xl max-h-[min(94dvh,92vh)] flex flex-col rounded-3xl bg-neutral-900 border border-neutral-700/80 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 modal-dialog-print-fix"
           role="dialog"
