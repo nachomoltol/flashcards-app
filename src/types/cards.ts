@@ -37,6 +37,8 @@ export interface GenerateCardsResult {
   videoDurationSeconds?: number;
   /** Fotos de apuntes: foto (desde 0) donde sigue el siguiente lote, o null si se han visto todas */
   nextPhotoIndex?: number | null;
+  /** Fotos: tarjetas de la foto nextPhotoIndex ya entregadas (se cortó al llegar al tope) */
+  nextPhotoCardSkip?: number;
   totalPhotos?: number;
 }
 
@@ -124,6 +126,8 @@ export interface HandwrittenNotesInput {
   targetAudience?: TargetAudience;
   /** Foto (empezando en 0) desde la que sigue este lote */
   photoStartIndex?: number;
+  /** Tarjetas de la primera foto que ya se entregaron en la generación anterior */
+  photoCardSkip?: number;
 }
 
 

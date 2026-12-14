@@ -137,7 +137,7 @@ export function HandwrittenNotesUploader({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [generatedCount, setGeneratedCount] = useState<number | null>(null);
   // Recorrido foto a foto (como las páginas de un PDF): dónde sigue el siguiente lote
-  const [photoProgress, setPhotoProgress] = useState<{ next: number | null; total: number } | null>(null);
+  const [photoProgress, setPhotoProgress] = useState<{ next: number | null; total: number; skip?: number } | null>(null);
   const [lastPhotoStart, setLastPhotoStart] = useState<number>(0);
 
   // Si cambian las fotos (añadir, quitar o reordenar), el recorrido empieza de nuevo
@@ -403,13 +403,16 @@ export function HandwrittenNotesUploader({
         language,
         isPracticalMode: Boolean(isPracticalMode),
         photoStartIndex: 0,
+        photoCardSkip:
+          photoProgress && photoProgress.next === photoStart ? photoProgress.skip ?? 0 : 0,
       });
 
       // El servidor solo ve la tanda enviada: se traducen sus números a los de la lista completa.
       {
         const relNext = typeof result.nextPhotoIndex === 'number' ? result.nextPhotoIndex : null;
         const absNext = relNext !== null ? photoStart + relNext : sliceEnd < pages.length ? sliceEnd : null;
-        setPhotoProgress({ next: absNext, total: pages.length });
+        const nextSkip = relNext !== null ? result.nextPhotoCardSkip ?? 0 : 0;
+        setPhotoProgress({ next: absNext, total: pages.length, skip: nextSkip });
       }
 
       if (!result.success || !result.cards || result.cards.length === 0) {
@@ -519,7 +522,9 @@ export function HandwrittenNotesUploader({
               <span>
                 {isEn
                   ? `Continue from photo ${photoProgress.next + 1} of ${photoProgress.total}`
-                  : `Seguir desde la foto ${photoProgress.next + 1} de ${photoProgress.total}`}
+                  : (photoProgress.skip ?? 0) > 0
+                    ? `Seguir generando (foto ${photoProgress.next + 1} de ${photoProgress.total}, donde se quedó)`
+                    : `Seguir desde la foto ${photoProgress.next + 1} de ${photoProgress.total}`}
               </span>
             </button>
           ) : (

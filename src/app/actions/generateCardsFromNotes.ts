@@ -24,6 +24,20 @@ import type {
 
 const GEMINI_MODEL = GEMINI_DEFAULT_MODEL;
 
+// Cubrir todo el texto: primero se listan todos los datos de la foto y después se hace una tarjeta por cada uno
+const photoFactsSchema = {
+  type: Type.OBJECT,
+  properties: {
+    facts: {
+      type: Type.ARRAY,
+      description: 'Todos los datos evaluables de la foto, uno por elemento, en el orden en que aparecen.',
+      items: { type: Type.STRING },
+    },
+  },
+  required: ['facts'],
+};
+const MAX_FACTS_PER_PHOTO = 40;
+
 const flashcardSchema = {
   type: Type.OBJECT,
   description:
@@ -200,7 +214,7 @@ function processGeneratedCards(
       const letters = ['a', 'b', 'c', 'd'];
       const rawOpts = card.options
         .slice(0, 4)
-        .map((opt) => String(opt).replace(/^[a-d][\)\.\:\-]\s*/i, '').trim());
+        .map((opt) => String(opt).replace(/^(?:[a-d][\)\.\:\-]\s*)+/i, '').trim());
       const correctIdx = Math.min(Math.max(0, Math.floor(card.correct_option_index)), 3);
       const correctText = rawOpts[correctIdx];
       cleanedOpts = rawOpts;
@@ -372,6 +386,7 @@ export async function generateCardsFromNotesAction(
       pedagogicalMode = 'academic',
       docenteFormat = 'mixed_test',
       targetAudience = 'auto',
+      photoCardSkip = 0,
     } = input;
 
     if (!deckId) {
@@ -491,6 +506,9 @@ export async function generateCardsFromNotesAction(
     const didacticDirective = isDocenteMode ? `\n\n${buildDidacticModeDirective(docenteFormat, targetAudience)}\n` : '';
     const distractorDirective = !isDocenteMode ? `\n\n${DISTRACTOR_VEROSIMILITUDE_DIRECTIVE}\n` : '';
     const practicalDirective = isPracticalMode ? `\n\n${PRACTICAL_MODE_DIRECTIVE}\n` : '';
+    // Siempre se cubre todo el texto de cada foto (lista de datos + una tarjeta por dato), como con los PDF.
+    // El modo docente tiene su propio reparto y no lo usa.
+    const isExhaustive = !isDocenteMode;
 
     // 4. Prompt pedagógico especializado para OCR de caligrafía
     const systemPromptText = `ERES UN PROFESOR UNIVERSITARIO Y ANALISTA CALIGRÁFICO MULTIMODAL ESPECIALIZADO EN EXTRACCIÓN DIDÁCTICA DE APUNTES MANUSCRITOS.
@@ -523,18 +541,65 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
 
     // 5. Inferencia con Gemini 3.1 Flash-Lite, una llamada por foto (hasta 4 a la vez)
     const PHOTO_CONCURRENCY = 4;
+    // Modo "cubrir todo el texto": lista de datos de la foto (si falla, se genera de la forma normal)
+    const extractPhotoFacts = async (img: (typeof sortedImages)[number]): Promise<string[]> => {
+      try {
+        const res = await ai.models.generateContent({
+          model: GEMINI_MODEL,
+          contents: [
+            { inlineData: { data: img.base64Data, mimeType: img.mimeType } },
+            {
+              text: `Lee esta foto de apuntes de arriba abajo y enumera TODOS los datos evaluables que contiene, sin saltarte ninguno:
+- cada definición y cada término destacado (negrita, subrayado, color),
+- cada elemento de cada lista o clasificación, con su explicación (si una lista tiene 5 elementos, son 5 datos),
+- cada causa y efecto, ejemplo, fecha, cifra o fórmula.
+Escribe cada dato como una frase breve y fiel al texto de la foto. No añadas nada que no esté escrito.
+Ignora tachones, notas personales y garabatos. Si el texto empieza o acaba cortado, incluye lo que se pueda entender.
+Idioma: ${language === 'en' ? 'inglés' : 'español'}.`,
+            },
+          ],
+          config: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            responseSchema: photoFactsSchema,
+          },
+        });
+        const parsed = JSON.parse(res.text?.trim() || '{}') as { facts?: unknown };
+        return Array.isArray(parsed.facts)
+          ? parsed.facts
+              .map((x) => String(x).trim())
+              .filter((x) => x.length > 0)
+              .slice(0, MAX_FACTS_PER_PHOTO)
+          : [];
+      } catch (err) {
+        console.warn('[Fotos] No se pudo listar los datos de la foto; se genera de la forma normal.', err);
+        return [];
+      }
+    };
+
     const processPhoto = async (index: number): Promise<GeneratedCard[]> => {
       const img = sortedImages[index];
+      let photoPrompt = systemPromptText.replace(
+        '__PHOTO_LABEL__',
+        `foto ${index + 1} de ${sortedImages.length}`
+      );
+      if (isExhaustive) {
+        const facts = await extractPhotoFacts(img);
+        if (facts.length > 0) {
+          photoPrompt = photoPrompt.replace(
+            'Genera TODAS las tarjetas que dé esta foto (normalmente entre 3 y 10), una por cada dato evaluable distinto, de alta calidad pedagógica.',
+            'Genera EXACTAMENTE UNA tarjeta por cada dato de la LISTA DE DATOS A CUBRIR que va al final, sin saltarte ninguno, de alta calidad pedagógica.'
+          );
+          photoPrompt += `\n\nLISTA DE DATOS A CUBRIR (${facts.length} datos; una tarjeta por cada uno, en este orden):\n${facts
+            .map((fact, i) => `${i + 1}. ${fact}`)
+            .join('\n')}`;
+        }
+      }
       const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
         contents: [
           { inlineData: { data: img.base64Data, mimeType: img.mimeType } },
-          {
-            text: systemPromptText.replace(
-              '__PHOTO_LABEL__',
-              `foto ${index + 1} de ${sortedImages.length}`
-            ),
-          },
+          { text: photoPrompt },
         ],
         config: {
           temperature: 0.1,
@@ -551,6 +616,8 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
     };
 
     const candidateCards: GeneratedCard[] = [];
+    const photoBuckets: { index: number; cards: GeneratedCard[]; skipped: number }[] = [];
+    const firstPhotoSkip = Math.max(0, Math.floor(Number(photoCardSkip) || 0));
     let processedUntil = photoStart; // primera foto aún no vista
     for (let w = photoStart; w < sortedImages.length; w += PHOTO_CONCURRENCY) {
       if (candidateCards.length >= cardCount) break;
@@ -564,7 +631,14 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
       const firstFailed = results.findIndex((r) => r.status !== 'fulfilled');
       results.forEach((r, j) => {
         if (firstFailed !== -1 && j >= firstFailed) return; // lo que va tras un fallo se repite en el siguiente lote
-        if (r.status === 'fulfilled') candidateCards.push(...r.value);
+        if (r.status === 'fulfilled') {
+          const index = waveIdx[j];
+          // Si la foto se cortó en la generación anterior, se quitan las tarjetas que ya se entregaron
+          const skipped = index === photoStart ? firstPhotoSkip : 0;
+          const cards = skipped > 0 ? r.value.slice(skipped) : r.value;
+          photoBuckets.push({ index, cards, skipped });
+          candidateCards.push(...cards);
+        }
       });
       if (firstFailed !== -1) {
         console.warn(`[Fotos] Falló la foto ${waveIdx[firstFailed] + 1}:`, (results[firstFailed] as PromiseRejectedResult).reason);
@@ -573,8 +647,35 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
       }
       processedUntil = waveIdx[waveIdx.length - 1] + 1;
     }
+    // Tope exacto (como en teórico y práctico): como mucho las tarjetas pedidas, en el orden de las fotos.
+    // Si una foto se queda a medias, la siguiente generación sigue desde esa foto y salta lo ya entregado.
+    let nextPhotoCardSkip = 0;
+    if (!isDocenteMode && candidateCards.length > cardCount) {
+      const kept: GeneratedCard[] = [];
+      for (const bucket of photoBuckets) {
+        const room = cardCount - kept.length;
+        if (room <= 0) {
+          processedUntil = bucket.index;
+          nextPhotoCardSkip = bucket.skipped;
+          break;
+        }
+        if (bucket.cards.length > room) {
+          kept.push(...bucket.cards.slice(0, room));
+          processedUntil = bucket.index;
+          nextPhotoCardSkip = bucket.skipped + room;
+          break;
+        }
+        kept.push(...bucket.cards);
+      }
+      console.log(`[Fotos] Tope de ${cardCount} tarjetas alcanzado; la siguiente generación sigue en la foto ${processedUntil + 1}.`);
+      candidateCards.splice(0, candidateCards.length, ...kept);
+    }
     const nextPhotoIndex = processedUntil < sortedImages.length ? processedUntil : null;
-    const photoProgress = { nextPhotoIndex, totalPhotos: sortedImages.length };
+    const photoProgress = {
+      nextPhotoIndex,
+      totalPhotos: sortedImages.length,
+      nextPhotoCardSkip: nextPhotoIndex !== null ? nextPhotoCardSkip : 0,
+    };
 
     if (candidateCards.length === 0) {
       return {
@@ -591,7 +692,7 @@ IDIOMA DE SALIDA: ${language === 'en' ? 'Inglés' : 'Español'}.`;
     }
     const isDocentePhotos = isDocenteMode;
     // Por fotos se entregan todas las tarjetas del lote (salvo en modo docente, que es exacto)
-    const photoSliceCount = isDocentePhotos ? cardCount : Math.max(cardCount, candidateCards.length);
+    const photoSliceCount = isDocentePhotos ? cardCount : Math.min(cardCount, Math.max(1, candidateCards.length));
 
     // 6. Deduplicación con tarjetas existentes en el mazo
     const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
