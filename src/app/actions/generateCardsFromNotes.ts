@@ -387,6 +387,7 @@ export async function generateCardsFromNotesAction(
       docenteFormat = 'mixed_test',
       targetAudience = 'auto',
       exhaustive = false,
+      photoCardSkip = 0,
     } = input;
 
     if (!deckId) {
@@ -614,10 +615,11 @@ Idioma: ${language === 'en' ? 'inglés' : 'español'}.`,
     };
 
     const candidateCards: GeneratedCard[] = [];
+    const photoBuckets: { index: number; cards: GeneratedCard[]; skipped: number }[] = [];
+    const firstPhotoSkip = Math.max(0, Math.floor(Number(photoCardSkip) || 0));
     let processedUntil = photoStart; // primera foto aún no vista
     for (let w = photoStart; w < sortedImages.length; w += PHOTO_CONCURRENCY) {
-      // En "cubrir todo el texto" no se para en la cantidad pedida: se leen todas las fotos de la tanda
-      if (!isExhaustive && candidateCards.length >= cardCount) break;
+      if (candidateCards.length >= cardCount) break;
       if (Date.now() - startedAt > 110_000) {
         console.log('[Fotos] Se para el lote por tiempo; el siguiente clic sigue donde se quedó.');
         break;
@@ -628,7 +630,14 @@ Idioma: ${language === 'en' ? 'inglés' : 'español'}.`,
       const firstFailed = results.findIndex((r) => r.status !== 'fulfilled');
       results.forEach((r, j) => {
         if (firstFailed !== -1 && j >= firstFailed) return; // lo que va tras un fallo se repite en el siguiente lote
-        if (r.status === 'fulfilled') candidateCards.push(...r.value);
+        if (r.status === 'fulfilled') {
+          const index = waveIdx[j];
+          // Si la foto se cortó en la generación anterior, se quitan las tarjetas que ya se entregaron
+          const skipped = index === photoStart ? firstPhotoSkip : 0;
+          const cards = skipped > 0 ? r.value.slice(skipped) : r.value;
+          photoBuckets.push({ index, cards, skipped });
+          candidateCards.push(...cards);
+        }
       });
       if (firstFailed !== -1) {
         console.warn(`[Fotos] Falló la foto ${waveIdx[firstFailed] + 1}:`, (results[firstFailed] as PromiseRejectedResult).reason);
@@ -637,8 +646,35 @@ Idioma: ${language === 'en' ? 'inglés' : 'español'}.`,
       }
       processedUntil = waveIdx[waveIdx.length - 1] + 1;
     }
+    // Tope exacto (como en teórico y práctico): como mucho las tarjetas pedidas, en el orden de las fotos.
+    // Si una foto se queda a medias, la siguiente generación sigue desde esa foto y salta lo ya entregado.
+    let nextPhotoCardSkip = 0;
+    if (!isDocenteMode && candidateCards.length > cardCount) {
+      const kept: GeneratedCard[] = [];
+      for (const bucket of photoBuckets) {
+        const room = cardCount - kept.length;
+        if (room <= 0) {
+          processedUntil = bucket.index;
+          nextPhotoCardSkip = bucket.skipped;
+          break;
+        }
+        if (bucket.cards.length > room) {
+          kept.push(...bucket.cards.slice(0, room));
+          processedUntil = bucket.index;
+          nextPhotoCardSkip = bucket.skipped + room;
+          break;
+        }
+        kept.push(...bucket.cards);
+      }
+      console.log(`[Fotos] Tope de ${cardCount} tarjetas alcanzado; la siguiente generación sigue en la foto ${processedUntil + 1}.`);
+      candidateCards.splice(0, candidateCards.length, ...kept);
+    }
     const nextPhotoIndex = processedUntil < sortedImages.length ? processedUntil : null;
-    const photoProgress = { nextPhotoIndex, totalPhotos: sortedImages.length };
+    const photoProgress = {
+      nextPhotoIndex,
+      totalPhotos: sortedImages.length,
+      nextPhotoCardSkip: nextPhotoIndex !== null ? nextPhotoCardSkip : 0,
+    };
 
     if (candidateCards.length === 0) {
       return {
@@ -655,7 +691,7 @@ Idioma: ${language === 'en' ? 'inglés' : 'español'}.`,
     }
     const isDocentePhotos = isDocenteMode;
     // Por fotos se entregan todas las tarjetas del lote (salvo en modo docente, que es exacto)
-    const photoSliceCount = isDocentePhotos ? cardCount : Math.max(cardCount, candidateCards.length);
+    const photoSliceCount = isDocentePhotos ? cardCount : Math.min(cardCount, Math.max(1, candidateCards.length));
 
     // 6. Deduplicación con tarjetas existentes en el mazo
     const { uniqueCards, duplicateCount } = await deduplicateCandidateCards({
