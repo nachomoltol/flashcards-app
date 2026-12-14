@@ -386,7 +386,6 @@ export async function generateCardsFromNotesAction(
       pedagogicalMode = 'academic',
       docenteFormat = 'mixed_test',
       targetAudience = 'auto',
-      exhaustive = false,
       photoCardSkip = 0,
     } = input;
 
@@ -507,7 +506,9 @@ export async function generateCardsFromNotesAction(
     const didacticDirective = isDocenteMode ? `\n\n${buildDidacticModeDirective(docenteFormat, targetAudience)}\n` : '';
     const distractorDirective = !isDocenteMode ? `\n\n${DISTRACTOR_VEROSIMILITUDE_DIRECTIVE}\n` : '';
     const practicalDirective = isPracticalMode ? `\n\n${PRACTICAL_MODE_DIRECTIVE}\n` : '';
-    const isExhaustive = Boolean(exhaustive) && !isDocenteMode;
+    // Siempre se cubre todo el texto de cada foto (lista de datos + una tarjeta por dato), como con los PDF.
+    // El modo docente tiene su propio reparto y no lo usa.
+    const isExhaustive = !isDocenteMode;
 
     // 4. Prompt pedagógico especializado para OCR de caligrafía
     const systemPromptText = `ERES UN PROFESOR UNIVERSITARIO Y ANALISTA CALIGRÁFICO MULTIMODAL ESPECIALIZADO EN EXTRACCIÓN DIDÁCTICA DE APUNTES MANUSCRITOS.

@@ -129,8 +129,6 @@ export function HandwrittenNotesUploader({
   const [cardFormat, setCardFormat] = useState<CardFormat>('multiple_choice');
   const [cardCount, setCardCount] = useState<number>(10);
   const [isPracticalMode, setIsPracticalMode] = useState<boolean>(false);
-  // Cubrir todo el texto: una tarjeta por cada dato de cada foto (no se para en la cantidad pedida)
-  const [coverAll, setCoverAll] = useState<boolean>(false);
   const [customPrompt, setCustomPrompt] = useState('');
 
   const [status, setStatus] = useState<'idle' | 'compressing' | 'generating' | 'success'>('idle');
@@ -404,7 +402,6 @@ export function HandwrittenNotesUploader({
         customPrompt: customPrompt.trim() || undefined,
         language,
         isPracticalMode: Boolean(isPracticalMode),
-        exhaustive: coverAll,
         photoStartIndex: 0,
         photoCardSkip:
           photoProgress && photoProgress.next === photoStart ? photoProgress.skip ?? 0 : 0,
@@ -737,33 +734,6 @@ export function HandwrittenNotesUploader({
               />
             </div>
           </div>
-
-          {/* Cubrir todo el texto */}
-          <label
-            className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition ${
-              coverAll
-                ? 'bg-violet-500/10 border-violet-500 ring-1 ring-violet-500'
-                : 'bg-neutral-50 dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 hover:border-neutral-300'
-            } ${status !== 'idle' ? 'opacity-50 pointer-events-none' : ''}`}
-          >
-            <input
-              type="checkbox"
-              checked={coverAll}
-              disabled={status !== 'idle'}
-              onChange={(e) => setCoverAll(e.target.checked)}
-              className="mt-0.5 w-4 h-4 accent-violet-600 shrink-0"
-            />
-            <span className="space-y-0.5">
-              <span className="block text-xs font-semibold text-neutral-900 dark:text-white">
-                📚 {isEn ? 'Cover all the text' : 'Cubrir todo el texto'}
-              </span>
-              <span className="block text-[11px] leading-snug text-neutral-500 dark:text-neutral-400">
-                {isEn
-                  ? 'One card for every fact in your photos. It stops at the number you chose; then keep generating from where it stopped.'
-                  : 'Una tarjeta por cada dato de tus fotos. Se para en la cantidad elegida y luego puedes seguir generando desde donde se quedó.'}
-              </span>
-            </span>
-          </label>
 
           {/* Selector Enfoque de las Preguntas: Teórico vs Práctico */}
           <div className="space-y-1.5 pt-1">
