@@ -124,6 +124,8 @@ export interface HandwrittenNotesInput {
   targetAudience?: TargetAudience;
   /** Foto (empezando en 0) desde la que sigue este lote */
   photoStartIndex?: number;
+  /** Cubrir todo el texto: una tarjeta por cada dato de cada foto, sin parar en la cantidad pedida */
+  exhaustive?: boolean;
 }
 
 

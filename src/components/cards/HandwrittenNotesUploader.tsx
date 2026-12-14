@@ -129,6 +129,8 @@ export function HandwrittenNotesUploader({
   const [cardFormat, setCardFormat] = useState<CardFormat>('multiple_choice');
   const [cardCount, setCardCount] = useState<number>(10);
   const [isPracticalMode, setIsPracticalMode] = useState<boolean>(false);
+  // Cubrir todo el texto: una tarjeta por cada dato de cada foto (no se para en la cantidad pedida)
+  const [coverAll, setCoverAll] = useState<boolean>(false);
   const [customPrompt, setCustomPrompt] = useState('');
 
   const [status, setStatus] = useState<'idle' | 'compressing' | 'generating' | 'success'>('idle');
@@ -402,6 +404,7 @@ export function HandwrittenNotesUploader({
         customPrompt: customPrompt.trim() || undefined,
         language,
         isPracticalMode: Boolean(isPracticalMode),
+        exhaustive: coverAll,
         photoStartIndex: 0,
       });
 
@@ -717,7 +720,7 @@ export function HandwrittenNotesUploader({
                 type="number"
                 min={1}
                 max={30}
-                disabled={status !== 'idle'}
+                disabled={status !== 'idle' || coverAll}
                 value={cardCount}
                 onChange={(e) => {
                   const val = parseInt(e.target.value, 10);
@@ -729,6 +732,33 @@ export function HandwrittenNotesUploader({
               />
             </div>
           </div>
+
+          {/* Cubrir todo el texto */}
+          <label
+            className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition ${
+              coverAll
+                ? 'bg-violet-500/10 border-violet-500 ring-1 ring-violet-500'
+                : 'bg-neutral-50 dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 hover:border-neutral-300'
+            } ${status !== 'idle' ? 'opacity-50 pointer-events-none' : ''}`}
+          >
+            <input
+              type="checkbox"
+              checked={coverAll}
+              disabled={status !== 'idle'}
+              onChange={(e) => setCoverAll(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-violet-600 shrink-0"
+            />
+            <span className="space-y-0.5">
+              <span className="block text-xs font-semibold text-neutral-900 dark:text-white">
+                📚 {isEn ? 'Cover all the text' : 'Cubrir todo el texto'}
+              </span>
+              <span className="block text-[11px] leading-snug text-neutral-500 dark:text-neutral-400">
+                {isEn
+                  ? 'One card for every fact in your photos, with no card limit. Takes a little longer and counts as one generation.'
+                  : 'Una tarjeta por cada dato de tus fotos, sin límite de tarjetas. Tarda un poco más y cuenta como una sola generación.'}
+              </span>
+            </span>
+          </label>
 
           {/* Selector Enfoque de las Preguntas: Teórico vs Práctico */}
           <div className="space-y-1.5 pt-1">
@@ -850,7 +880,11 @@ export function HandwrittenNotesUploader({
                 <>
                   <Sparkles className="w-4 h-4 animate-pulse" />
                   <span>
-                    {t('notes_ocr.generate_btn', 'Generar {count} tarjetas').replace('{count}', String(cardCount))}
+                    {coverAll
+                      ? isEn
+                        ? 'Generate cards for all the text'
+                        : 'Generar tarjetas de todo el texto'
+                      : t('notes_ocr.generate_btn', 'Generar {count} tarjetas').replace('{count}', String(cardCount))}
                   </span>
                 </>
               )}
