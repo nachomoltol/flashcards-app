@@ -3,6 +3,11 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || '.next',
   serverExternalPackages: ['pdf-lib'],
+  experimental: {
+    // Las fotos de apuntes viajan en base64 dentro de la acción del servidor (por defecto el límite es 1 MB).
+    // Vercel admite como máximo 4,5 MB por petición, así que se queda por debajo.
+    serverActions: { bodySizeLimit: '4mb' },
+  },
   async redirects() {
     return [
       {

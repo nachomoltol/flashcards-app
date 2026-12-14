@@ -360,15 +360,23 @@ export function HandwrittenNotesUploader({
       // 1. Preparar imágenes ya comprimidas a JPEG < 400KB
       const processedImages: Array<{ order: number; mimeType: 'image/jpeg'; base64Data: string }> = [];
 
-      for (let i = 0; i < pages.length; i++) {
+      // Solo se envían las fotos que tocan en esta tanda (desde la foto actual) y hasta un peso máximo:
+      // el servidor admite un máximo de unos 4 MB por envío, y 5 fotos de apuntes pueden pasarse.
+      const MAX_BATCH_BASE64_CHARS = 2_800_000;
+      let batchChars = 0;
+      let sliceEnd = photoStart;
+      for (let i = photoStart; i < pages.length; i++) {
         setCompressionProgress({ current: i + 1, total: pages.length });
         const { file } = pages[i];
         const base64 = await blobToBase64(file);
+        if (processedImages.length > 0 && batchChars + base64.length > MAX_BATCH_BASE64_CHARS) break;
+        batchChars += base64.length;
         processedImages.push({
           order: i + 1,
           mimeType: 'image/jpeg',
           base64Data: base64,
         });
+        sliceEnd = i + 1;
       }
 
       // 2. Resolver token JWT y deviceId físico antes de transmitir al Server Action
@@ -394,11 +402,14 @@ export function HandwrittenNotesUploader({
         customPrompt: customPrompt.trim() || undefined,
         language,
         isPracticalMode: Boolean(isPracticalMode),
-        photoStartIndex: photoStart,
+        photoStartIndex: 0,
       });
 
-      if (typeof result.totalPhotos === 'number') {
-        setPhotoProgress({ next: result.nextPhotoIndex ?? null, total: result.totalPhotos });
+      // El servidor solo ve la tanda enviada: se traducen sus números a los de la lista completa.
+      {
+        const relNext = typeof result.nextPhotoIndex === 'number' ? result.nextPhotoIndex : null;
+        const absNext = relNext !== null ? photoStart + relNext : sliceEnd < pages.length ? sliceEnd : null;
+        setPhotoProgress({ next: absNext, total: pages.length });
       }
 
       if (!result.success || !result.cards || result.cards.length === 0) {
