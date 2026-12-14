@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import { RootEntry } from '@/components/home/RootEntry';
 
 export const metadata: Metadata = {
@@ -22,7 +23,22 @@ const jsonLd = {
   ],
 };
 
-export default function RootEntryPage() {
+// SONDA TEMPORAL (quitar tras la prueba): registra cómo se identifican iPhone/iPad al abrir la portada,
+// para distinguir la app de iPhone de Safari sin publicar versión nueva. No guarda nada más.
+async function logIosUserAgent() {
+  try {
+    const h = await headers();
+    const ua = h.get('user-agent') || '';
+    if (/iPhone|iPad/i.test(ua)) {
+      console.log('[Sonda iOS]', JSON.stringify({ ua, safari: /Safari\//.test(ua) }));
+    }
+  } catch {
+    /* nada */
+  }
+}
+
+export default async function RootEntryPage() {
+  await logIosUserAgent();
   return (
     <>
       <script
