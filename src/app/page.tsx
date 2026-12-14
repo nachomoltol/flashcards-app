@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
-import { headers } from 'next/headers';
 import { RootEntry } from '@/components/home/RootEntry';
+import { Landing } from '@/components/seo/Landing';
+import { SessionRedirect } from '@/components/seo/SessionRedirect';
+import { isInsideApp } from '@/lib/seo/appGuard';
 
 export const metadata: Metadata = {
   alternates: { canonical: 'https://www.flashmente.com/' },
@@ -23,29 +25,25 @@ const jsonLd = {
   ],
 };
 
-// SONDA TEMPORAL (quitar tras la prueba): registra cómo se identifican iPhone/iPad al abrir la portada,
-// para distinguir la app de iPhone de Safari sin publicar versión nueva. No guarda nada más.
-async function logIosUserAgent() {
-  try {
-    const h = await headers();
-    const ua = h.get('user-agent') || '';
-    if (/iPhone|iPad/i.test(ua)) {
-      console.log('[Sonda iOS]', JSON.stringify({ ua, safari: /Safari\//.test(ua) }));
-    }
-  } catch {
-    /* nada */
-  }
-}
-
+/**
+ * Portada:
+ * - Dentro de las apps (Android o iPhone): la entrada de siempre (presentación y luego login o mazos).
+ * - En un navegador con sesión guardada: entra directo a los mazos.
+ * - En un navegador sin sesión (y para Google): portada pública, sin precios.
+ */
 export default async function RootEntryPage() {
-  await logIosUserAgent();
+  const inApp = await isInsideApp();
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-      />
-      <RootEntry />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      {inApp ? (
+        <RootEntry />
+      ) : (
+        <>
+          <SessionRedirect />
+          <Landing />
+        </>
+      )}
     </>
   );
 }
