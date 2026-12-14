@@ -15,6 +15,12 @@ export const metadata: Metadata = {
     description: "Sube tu temario en PDF y el Modo Docente de Flashmente genera el examen con respuestas y explicaciones, listo para revisar e imprimir. Gratis para empezar.",
     images: ['/og-flashmente.jpg'],
   },
+  twitter: {
+    card: 'summary_large_image',
+    title: "Crear exámenes desde tu temario en PDF | Modo Docente de Flashmente",
+    description: "Sube tu temario en PDF y el Modo Docente de Flashmente genera el examen con respuestas y explicaciones, listo para revisar e imprimir. Gratis para empezar.",
+    images: ['/og-flashmente.jpg'],
+  },
 };
 
 // Página pública para buscadores: solo en navegador, nunca dentro de las apps.

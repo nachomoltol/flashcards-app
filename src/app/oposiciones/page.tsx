@@ -15,6 +15,12 @@ export const metadata: Metadata = {
     description: "Convierte el temario de tu oposición en flashcards con repetición espaciada y simulacros con nota y penalización por fallo. Gratis para empezar, con anuncios.",
     images: ['/og-flashmente.jpg'],
   },
+  twitter: {
+    card: 'summary_large_image',
+    title: "Estudiar oposiciones con IA: flashcards y simulacros de tu temario | Flashmente",
+    description: "Convierte el temario de tu oposición en flashcards con repetición espaciada y simulacros con nota y penalización por fallo. Gratis para empezar, con anuncios.",
+    images: ['/og-flashmente.jpg'],
+  },
 };
 
 // Página pública para buscadores: solo en navegador, nunca dentro de las apps.

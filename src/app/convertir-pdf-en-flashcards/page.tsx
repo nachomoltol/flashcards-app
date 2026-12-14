@@ -15,6 +15,12 @@ export const metadata: Metadata = {
     description: "Sube tu PDF o apuntes y Flashmente crea flashcards fieles a tu temario, con repetición espaciada para memorizar sin hacer tarjetas a mano. Gratis para empezar.",
     images: ['/og-flashmente.jpg'],
   },
+  twitter: {
+    card: 'summary_large_image',
+    title: "Convertir PDF en flashcards con IA | Flashmente",
+    description: "Sube tu PDF o apuntes y Flashmente crea flashcards fieles a tu temario, con repetición espaciada para memorizar sin hacer tarjetas a mano. Gratis para empezar.",
+    images: ['/og-flashmente.jpg'],
+  },
 };
 
 // Página pública para buscadores: solo en navegador, nunca dentro de las apps.

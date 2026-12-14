@@ -15,6 +15,12 @@ export const metadata: Metadata = {
     description: "Genera preguntas tipo test y simulacros con nota sobre 10 desde tu PDF o apuntes, fieles a tu temario y con penalización por fallo. Gratis para empezar.",
     images: ['/og-flashmente.jpg'],
   },
+  twitter: {
+    card: 'summary_large_image',
+    title: "Hacer test y simulacros desde tu PDF con IA | Flashmente",
+    description: "Genera preguntas tipo test y simulacros con nota sobre 10 desde tu PDF o apuntes, fieles a tu temario y con penalización por fallo. Gratis para empezar.",
+    images: ['/og-flashmente.jpg'],
+  },
 };
 
 // Página pública para buscadores: solo en navegador, nunca dentro de las apps.
