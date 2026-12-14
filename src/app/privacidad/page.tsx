@@ -30,7 +30,7 @@ export const metadata: Metadata = {
   description:
     'Términos del Servicio y Política de Privacidad de Flashmente. Información del titular responsable, uso de datos, Google AdMob (CMP/UMP), condiciones del modelo PRO y cumplimiento de la DSA y Google Play Store.',
   alternates: {
-    canonical: 'https://flashmente.com/privacidad',
+    canonical: 'https://www.flashmente.com/privacidad',
   },
   robots: {
     index: true,

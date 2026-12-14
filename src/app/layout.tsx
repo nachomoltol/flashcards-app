@@ -23,9 +23,33 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+const SITE_TITLE = "Flashmente | Flashcards y tests con IA desde tu PDF y apuntes";
+const SITE_DESCRIPTION =
+  "Sube tu PDF o apuntes y Flashmente crea flashcards, tests y simulacros fieles a tu temario, con repaso espaciado. Gratis para empezar, con anuncios.";
+
 export const metadata: Metadata = {
-  title: "Flashmente - Memoriza a la velocidad del rayo con flashcards impulsadas por IA",
-  description: "Memoriza a la velocidad del rayo con flashcards impulsadas por IA",
+  metadataBase: new URL("https://www.flashmente.com"),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  // Cada página apunta a su propia dirección (no todas a la portada)
+  alternates: { canonical: "./" },
+  openGraph: {
+    type: "website",
+    siteName: "Flashmente",
+    locale: "es_ES",
+    title: SITE_TITLE,
+    description:
+      "Deja de hacer tarjetas a mano: convierte tu temario en flashcards, tests y simulacros en segundos. Ve al grano.",
+    url: "https://www.flashmente.com/",
+    images: [{ url: "/og-flashmente.jpg", width: 1200, height: 630, alt: "Flashmente: ve al grano" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description:
+      "Sube tu PDF o apuntes y estudia con flashcards, tests y simulacros fieles a tu temario, con repaso espaciado.",
+    images: ["/og-flashmente.jpg"],
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

@@ -1,4 +1,4 @@
-# robots.txt para Flashmente (https://flashmente.com)
+# robots.txt para Flashmente (https://www.flashmente.com)
 # Permitir acceso total a todos los rastreadores y robots (Googlebot, Google Play Review Bot, etc.)
 
 User-agent: *
@@ -7,4 +7,4 @@ Allow: /privacidad
 Allow: /privacy
 Allow: /.well-known/assetlinks.json
 
-Sitemap: https://flashmente.com/sitemap.xml
+Sitemap: https://www.flashmente.com/sitemap.xml
