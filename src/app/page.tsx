@@ -1,73 +1,35 @@
-'use client';
+import type { Metadata } from 'next';
+import { RootEntry } from '@/components/home/RootEntry';
 
-import { useEffect, useState, useRef, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
-import { SplashIntro } from '@/components/SplashIntro';
+export const metadata: Metadata = {
+  alternates: { canonical: 'https://www.flashmente.com/' },
+};
 
-const SPLASH_STORAGE_KEY = 'hasSeenSplash';
+// Datos estructurados para buscadores. Sin precios ni valoraciones: solo qué es Flashmente y dónde descargarla.
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Flashmente',
+  operatingSystem: 'Android, iOS, Web',
+  applicationCategory: 'EducationalApplication',
+  url: 'https://www.flashmente.com/',
+  description:
+    'Aplicación de estudio con IA que convierte PDF, Word, fotos, enlaces y apuntes en flashcards, tests y simulacros fieles al temario, con repetición espaciada FSRS.',
+  inLanguage: 'es',
+  sameAs: [
+    'https://play.google.com/store/apps/details?id=com.flashmente.app',
+    'https://apps.apple.com/es/app/flashmente/id6831512051',
+  ],
+};
 
 export default function RootEntryPage() {
-  const router = useRouter();
-  const [showSplash, setShowSplash] = useState<boolean | null>(null);
-  const targetDestinationRef = useRef<string | null>(null);
-
-  // Evaluar sesión de Supabase de manera rápida y en segundo plano
-  const checkAuthDestination = useCallback(async (): Promise<string> => {
-    try {
-      const { data } = await supabase.auth.getSession();
-      if (data?.session?.user) {
-        return '/decks';
-      }
-      return '/login';
-    } catch (err) {
-      console.warn('[RootEntryPage] Error comprobando sesión:', err);
-      return '/login';
-    }
-  }, []);
-
-  useEffect(() => {
-    // 1. Comprobar si el usuario ya vio el splash en esta sesión de navegación
-    const hasSeen = typeof window !== 'undefined' ? sessionStorage.getItem(SPLASH_STORAGE_KEY) === 'true' : false;
-
-    // 2. Iniciar comprobación de autenticación de inmediato
-    checkAuthDestination().then((destination) => {
-      targetDestinationRef.current = destination;
-      // Si ya vio el splash, redirigir sin demora
-      if (hasSeen) {
-        router.replace(destination);
-      }
-    });
-
-    if (hasSeen) {
-      setShowSplash(false);
-    } else {
-      setShowSplash(true);
-    }
-  }, [checkAuthDestination, router]);
-
-  const handleFinishSplash = async () => {
-    try {
-      sessionStorage.setItem(SPLASH_STORAGE_KEY, 'true');
-    } catch {
-      // Ignorar si el almacenamiento está restringido por el navegador
-    }
-
-    // Si la comprobación de sesión aún no ha terminado, resolverla
-    const destination = targetDestinationRef.current ?? (await checkAuthDestination());
-    router.replace(destination);
-  };
-
-  // Durante la hidratación inicial o si no se muestra el splash, renderizar contenedor oscuro neutro
-  if (showSplash === null) {
-    return <div className="min-h-screen bg-neutral-950" />;
-  }
-
-  if (showSplash) {
-    return <SplashIntro onFinish={handleFinishSplash} duration={3000} />;
-  }
-
-  // Si ya vio el splash y está redirigiendo, mantener pantalla oscura suave sin parpadeo blanco
-  return <div className="min-h-screen bg-neutral-950" />;
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
+      <RootEntry />
+    </>
+  );
 }
-
