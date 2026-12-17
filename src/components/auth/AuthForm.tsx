@@ -58,11 +58,18 @@ export function AuthForm({ initialMode = 'signin' }: AuthFormProps) {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  // Destino tras entrar: el que pida la URL (?next=) si es una ruta interna; si no, los mazos.
+  // La portada «/» en navegador es la página pública, así que tampoco se usa como destino.
+  // Se rechazan «//…» y «/\…» para que nadie pueda mandar al usuario a otra web tras entrar.
   const getNextUrl = () => {
-    if (typeof window === 'undefined') return '/';
+    if (typeof window === 'undefined') return '/decks';
     const searchParams = new URLSearchParams(window.location.search);
-    const rawNext = searchParams.get('next') || searchParams.get('redirect') || '/';
-    return rawNext.startsWith('/') ? rawNext : `/${rawNext}`;
+    const rawNext = (searchParams.get('next') || searchParams.get('redirect') || '').trim();
+    if (!rawNext) return '/decks';
+    const nextUrl = rawNext.startsWith('/') ? rawNext : `/${rawNext}`;
+    if (nextUrl.startsWith('//') || nextUrl.startsWith('/\\')) return '/decks';
+    if (nextUrl === '/' || nextUrl.startsWith('/?') || nextUrl.startsWith('/#')) return '/decks';
+    return nextUrl;
   };
 
   // Redirigir si ya existe una sesión activa
@@ -70,10 +77,7 @@ export function AuthForm({ initialMode = 'signin' }: AuthFormProps) {
     supabase.auth.getSession().then(({ data }) => {
       if (data.session) {
         useAuthStore.getState().setSession(data.session);
-        const searchParams = new URLSearchParams(window.location.search);
-        const rawNext = searchParams.get('next') || searchParams.get('redirect') || '/';
-        const nextUrl = rawNext.startsWith('/') ? rawNext : `/${rawNext}`;
-        router.push(nextUrl);
+        router.replace(getNextUrl());
       }
     });
   }, [router]);
