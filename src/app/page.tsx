@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { RootEntry } from '@/components/home/RootEntry';
 import { Landing } from '@/components/seo/Landing';
 import { SessionRedirect } from '@/components/seo/SessionRedirect';
+import { SessionRedirectClient } from '@/components/seo/SessionRedirectClient';
 import { isInsideApp } from '@/lib/seo/appGuard';
 
 export const metadata: Metadata = {
@@ -41,6 +42,7 @@ export default async function RootEntryPage() {
       ) : (
         <>
           <SessionRedirect />
+          <SessionRedirectClient />
           <Landing />
         </>
       )}
